@@ -103,16 +103,30 @@ cargo tauri build</code></pre>
         <!-- Section 3 -->
         <section class="panel panel-pad" id="guide-pve">
           <div class="eyebrow">SECTION 03</div>
-          <h2 style="margin:0.3rem 0 0.45rem;font-size:1.1rem;">3. PVE (LXC) / Linux 每日無人值守排程</h2>
-          <p style="margin:0 0 0.7rem;color:var(--text-secondary);font-size:0.86rem;">
-            建議於台股盤後三大法人與融資融券公布後（週一至週五 <strong>16:35</strong>）排程執行。所有金鑰皆由外部 <code>config.yaml</code> 或環境變數讀取，且 <code>config.yaml</code> 與 <code>*.db</code> 已由 <code>.gitignore</code> 嚴格排除。
+          <h2 style="margin:0.3rem 0 0.45rem;font-size:1.1rem;">3. Windows 與 PVE / Linux 每日無人值守排程</h2>
+          <p style="margin:0 0 0.65rem;color:var(--text-secondary);font-size:0.86rem;">
+            建議於台股盤後三大法人與融資融券公布後（週一至週五 <strong>16:35</strong>）自動執行。
           </p>
+          <strong style="display:block;font-size:0.86rem;margin-bottom:0.35rem;">方式 A：Windows 工作排程器（桌面版一鍵設定，或 PowerShell 腳本）</strong>
+          <p style="margin:0 0 0.5rem;color:var(--text-muted);font-size:0.82rem;">
+            可直接於 Tauri 桌面控制台左下角點「啟用自動排程」，或於 PowerShell 執行內建腳本（背景靜默執行、不跳黑框、免系統管理員權限）：
+          </p>
+          <div class="code-block">
+            <button type="button" class="copy-code-btn">複製</button>
+            <pre><code># 建立週一至週五 16:35 自動排程（自動偵測桌面版引擎或本機 .venv）
+.\scripts\setup_windows_schedule.ps1 -Time "16:35"
+
+# 查詢狀態 / 移除排程
+.\scripts\setup_windows_schedule.ps1 -Status
+.\scripts\setup_windows_schedule.ps1 -Remove</code></pre>
+          </div>
+          <strong style="display:block;font-size:0.86rem;margin:0.85rem 0 0.35rem;">方式 B：PVE (LXC) / Linux crontab 排程</strong>
           <div class="code-block">
             <button type="button" class="copy-code-btn">複製</button>
             <pre><code># 1. 建立正式設定檔
 cp /opt/tw-stock-radar/backend/config.example.yaml /opt/tw-stock-radar/backend/config.yaml
 
-# 2. 首次補齊近 2 年歷史還原 K 線（內建 SQLite 斷點續傳）
+# 2. 首次補齊近 2 年（可自訂 1~10 年）歷史還原 K 線（內建 SQLite 斷點續傳）
 /opt/tw-stock-radar/backend/.venv/bin/python /opt/tw-stock-radar/backend/cli.py sync --years 2
 
 # 3. 加入 crontab 排程（週一至週五 16:35 自動更新）

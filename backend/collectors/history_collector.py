@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import random
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -47,15 +48,20 @@ class HistoryCollector:
             self.progress_cb(stage, pct, message)
 
     def sync_taiex_history(self, start_date: str, end_date: Optional[str] = None) -> int:
-        """Backfill TAIEX daily history via FinMind -> direct Yahoo v8 JSON -> yfinance (^TWII)."""
+        """Backfill TAIEX daily history via FinMind -> direct Yahoo v8 JSON -> yfinance (^TWII).
+
+        Supports expanding historical range backward (e.g. from 2 years to 5 or 10 years).
+        """
         end_str = end_date or dt.date.today().isoformat()
         checkpoint = self.db.get_sync_checkpoint("taiex_history", "TAIEX")
+        start_cp = self.db.get_sync_checkpoint("taiex_history_start", "TAIEX")
         existing_df = self.db.get_market_index_df("TAIEX", limit=60)
-        if checkpoint and checkpoint >= end_str and len(existing_df) >= 25:
-            logger.info("TAIEX history already synced through %s (%d bars); skipping.", checkpoint, len(existing_df))
+        needs_older = (start_cp is None) or (start_date < start_cp)
+        if checkpoint and checkpoint >= end_str and len(existing_df) >= 25 and not needs_older:
+            logger.info("TAIEX history already synced (%s ~ %s); skipping.", start_cp, checkpoint)
             return 0
 
-        fetch_start = checkpoint if (checkpoint and len(existing_df) >= 25) else start_date
+        fetch_start = start_date if needs_older else (checkpoint or start_date)
         rows: List[Tuple[str, str, float, float, float, float, float]] = []
         source_used = "none"
 
@@ -106,15 +112,12 @@ class HistoryCollector:
                 source_used = "yfinance"
 
         written = self.db.upsert_market_index(rows)
-        if written > 0:
+        if rows:
+            now_iso = dt.datetime.now().isoformat(timespec="seconds")
             last_dt = max(r[1] for r in rows)
-            self.db.set_sync_checkpoint(
-                "taiex_history",
-                "TAIEX",
-                last_dt,
-                source_used,
-                dt.datetime.now().isoformat(timespec="seconds"),
-            )
+            self.db.set_sync_checkpoint("taiex_history", "TAIEX", last_dt, source_used, now_iso)
+            prev_start = start_cp if (start_cp and start_cp < start_date) else start_date
+            self.db.set_sync_checkpoint("taiex_history_start", "TAIEX", prev_start, source_used, now_iso)
             self._emit("taiex_sync", 22, f"加權指數補齊完成：寫入 {written} 筆日 K（來源：{source_used}）")
         else:
             self._emit("taiex_sync", 22, "警告：加權指數歷史抓取結果為 0 筆，請確認網路連線")
@@ -126,9 +129,10 @@ class HistoryCollector:
         start_date: str,
         end_date: Optional[str] = None,
         batch_size: int = 40,
+        batch_delay_range: Tuple[float, float] = (1.5, 2.5),
     ) -> Dict[str, Any]:
-        """Backfill list of (symbol, market) tuples:
-        Phase A: Fast chunked yfinance batch download (40 symbols per batch).
+        """Backfill list of (symbol, market) tuples with gentle pacing & backward range expansion:
+        Phase A: Chunked yfinance batch download with polite random delay between batches.
         Phase B: Per-symbol fallback using direct Yahoo v8 JSON & free FinMind `TaiwanStockPrice`.
         """
         end_str = end_date or dt.date.today().isoformat()
@@ -136,24 +140,26 @@ class HistoryCollector:
         if not symbols:
             return summary
 
-        # Filter out symbols that already have checkpoint >= end_str and >= 25 bars
+        # Check BOTH latest end checkpoint AND earliest start_date checkpoint (supports 2y -> 5y -> 10y expansion)
         pending: List[Tuple[str, str]] = []
         for sym, mkt in symbols:
             cp = self.db.get_sync_checkpoint("stock_history", sym)
+            start_cp = self.db.get_sync_checkpoint("stock_history_start", sym)
             existing = self.db.get_existing_dates(sym)
-            if cp and cp >= end_str and len(existing) >= 25:
+            needs_older = (start_cp is None) or (start_date < start_cp)
+            if cp and cp >= end_str and len(existing) >= 25 and not needs_older:
                 summary["skipped"] += 1
             else:
                 pending.append((sym, mkt))
 
         if not pending:
-            self._emit("history_sync", 100, f"全部 {len(symbols)} 檔活躍股歷史資料皆為最新（已跳過）")
+            self._emit("history_sync", 100, f"全部 {len(symbols)} 檔活躍股在 {start_date} ~ {end_str} 區間皆為最新（已跳過）")
             return summary
 
         unresolved: List[Tuple[str, str]] = []
 
         # ------------------------------------------------------------------
-        # Phase A: Fast batch yfinance download
+        # Phase A: Gentle chunked yfinance batch download
         # ------------------------------------------------------------------
         if self.use_yfinance:
             total_batches = max(1, (len(pending) + batch_size - 1) // batch_size)
@@ -164,7 +170,7 @@ class HistoryCollector:
                 self._emit(
                     "history_sync",
                     pct,
-                    f"批次補齊歷史 K 線 ({batch_no}/{total_batches} 批，共 {len(pending)} 檔活躍股)...",
+                    f"批次補齊歷史 K 線 ({batch_no}/{total_batches} 批，區間 {start_date} ~ {end_str}，累計寫入 {summary['rows_written']:,} 筆)...",
                 )
                 batch_results = self._fetch_yfinance_batch(batch, start_date, end_str)
                 now_iso = dt.datetime.now().isoformat(timespec="seconds")
@@ -178,10 +184,13 @@ class HistoryCollector:
                         summary["synced"] += 1
                         last_dt = max(r[1] for r in rows)
                         self.db.set_sync_checkpoint("stock_history", sym, last_dt, "yfinance_batch", now_iso)
+                        prev_s = self.db.get_sync_checkpoint("stock_history_start", sym)
+                        best_s = prev_s if (prev_s and prev_s < start_date) else start_date
+                        self.db.set_sync_checkpoint("stock_history_start", sym, best_s, "yfinance_batch", now_iso)
                     else:
                         unresolved.append((sym, mkt))
                 if b_idx + batch_size < len(pending):
-                    time.sleep(1.2)
+                    time.sleep(random.uniform(batch_delay_range[0], batch_delay_range[1]))
         else:
             unresolved = list(pending)
 
@@ -204,7 +213,6 @@ class HistoryCollector:
                 rows: List[Tuple[str, str, float, float, float, float, int, float, float, int]] = []
                 source_used = ""
 
-                # Try direct Yahoo Finance v8 JSON first (fast, reliable inside PyInstaller, zero token needed)
                 try:
                     rows = self._fetch_yahoo_chart_stock(sym, mkt, start_date, end_str)
                     if rows:
@@ -212,7 +220,6 @@ class HistoryCollector:
                 except Exception as exc:
                     logger.warning("Yahoo v8 failed for %s: %s", sym, exc)
 
-                # Fallback to free FinMind TaiwanStockPrice
                 if not rows and self.use_finmind:
                     try:
                         rows = self._fetch_finmind_stock(sym, start_date, end_str)
@@ -229,6 +236,9 @@ class HistoryCollector:
                     summary["synced"] += 1
                     last_dt = max(r[1] for r in rows)
                     self.db.set_sync_checkpoint("stock_history", sym, last_dt, source_used, now_iso)
+                    prev_s = self.db.get_sync_checkpoint("stock_history_start", sym)
+                    best_s = prev_s if (prev_s and prev_s < start_date) else start_date
+                    self.db.set_sync_checkpoint("stock_history_start", sym, best_s, source_used, now_iso)
                 else:
                     summary["failed"] += 1
 

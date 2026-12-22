@@ -640,6 +640,7 @@
     setVal("cfg-finmind-token", m["data_sources.finmind.api_token"] != null ? m["data_sources.finmind.api_token"] : "");
     setVal("cfg-branch-provider", m["data_sources.branch_collector.provider"] || "exchange_real");
     setVal("cfg-branch-endpoint", m["data_sources.branch_collector.custom_endpoint"] || "");
+    setVal("cfg-history-years", m["data_sources.history_years"] != null ? m["data_sources.history_years"] : 2);
     if (m["global_filters.max_next_day_trader_ratio"] != null) {
       setVal("cfg-nd-threshold", Math.round(Number(m["global_filters.max_next_day_trader_ratio"]) * 100));
     }
@@ -689,10 +690,13 @@
     const dcUrl = val("cfg-discord-url").trim();
     const notifyOn = chk("cfg-notify-enabled");
 
+    const historyYears = Math.max(1, Math.min(10, Number(val("cfg-history-years") || 2)));
     const updates = {
+      "data_sources.history_years": { value: historyYears, type: "number" },
       "data_sources.finmind.api_token": { value: val("cfg-finmind-token").trim(), type: "string" },
       "data_sources.branch_collector.provider": { value: val("cfg-branch-provider"), type: "string" },
       "data_sources.branch_collector.custom_endpoint": { value: val("cfg-branch-endpoint").trim(), type: "string" },
+      "backtest.years": { value: historyYears, type: "number" },
       "global_filters.min_avg_turnover_twd": { value: Number(val("cfg-min-turnover") || 50000000), type: "number" },
       "global_filters.max_next_day_trader_ratio": { value: Number((Number(val("cfg-nd-threshold") || 15) / 100).toFixed(4)), type: "number" },
       "global_filters.exclude_high_next_day_trader": { value: chk("cfg-exclude-nd"), type: "bool" },
@@ -790,6 +794,7 @@
       } catch (e) {
         appendTauriLog("[Config] " + e);
       }
+      refreshWindowsSchedule(invoke);
       try {
         const rawJson = await invoke("read_latest_report");
         if (rawJson) {
@@ -910,6 +915,71 @@
         window.RadarApp.showToast("儲存失敗：" + err);
       }
     });
+
+    // Windows Task Scheduler buttons
+    document.getElementById("btn-tauri-sched-set").addEventListener("click", async function () {
+      const inv = getTauriInvoke();
+      const timeVal = (document.getElementById("tauri-sched-time").value || "16:35").trim();
+      if (!inv) {
+        window.RadarApp.showToast("請於 Windows 桌面版設定排程，或執行 scripts/setup_windows_schedule.ps1");
+        return;
+      }
+      try {
+        const status = await inv("setup_windows_schedule", { timeHhmm: timeVal });
+        renderScheduleStatus(status);
+        appendTauriLog("[Schedule] " + status.detail + " (日誌：" + status.log_path + ")");
+        window.RadarApp.showToast("已啟用 Windows 週一至週五 " + timeVal + " 自動排程");
+      } catch (err) {
+        appendTauriLog("[Schedule Error] " + err);
+        window.RadarApp.showToast("設定排程失敗：" + err);
+      }
+    });
+
+    document.getElementById("btn-tauri-sched-remove").addEventListener("click", async function () {
+      const inv = getTauriInvoke();
+      if (!inv) {
+        window.RadarApp.showToast("請於 Windows 桌面版移除排程，或執行 scripts/setup_windows_schedule.ps1 -Remove");
+        return;
+      }
+      try {
+        const status = await inv("remove_windows_schedule");
+        renderScheduleStatus(status);
+        appendTauriLog("[Schedule] 已移除 Windows 自動排程");
+        window.RadarApp.showToast("已移除 Windows 自動排程");
+      } catch (err) {
+        window.RadarApp.showToast("移除排程失敗：" + err);
+      }
+    });
+  }
+
+  function renderScheduleStatus(status) {
+    const badge = document.getElementById("tauri-sched-status");
+    const detail = document.getElementById("tauri-sched-detail");
+    const timeEl = document.getElementById("tauri-sched-time");
+    if (!status || !badge || !detail) return;
+    if (status.schedule_time && timeEl) timeEl.value = status.schedule_time;
+    if (!status.supported) {
+      badge.className = "tag";
+      badge.textContent = "僅支援 Windows";
+      detail.textContent = status.detail || "";
+    } else if (status.enabled) {
+      badge.className = "tag tag-ok";
+      badge.innerHTML = '<span class="status-dot dot-ok"></span>已啟用（' + escapeHtml(status.schedule_time) + '）';
+      detail.textContent = status.detail + " • 日誌：" + status.log_path;
+    } else {
+      badge.className = "tag";
+      badge.textContent = "尚未設定排程";
+      detail.textContent = "使用 Windows 內建工作排程器於背景靜默執行（不跳黑框，免系統管理員權限）。";
+    }
+  }
+
+  async function refreshWindowsSchedule(invoke) {
+    try {
+      const status = await invoke("get_windows_schedule");
+      renderScheduleStatus(status);
+    } catch (e) {
+      // Ignore on unsupported environments
+    }
   }
 
   function switchSourceTab(tabName) {

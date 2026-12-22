@@ -21,6 +21,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "log_level": "INFO",
     },
     "data_sources": {
+        "history_years": 2,
         "rate_limit_min_sec": 1.5,
         "rate_limit_max_sec": 3.0,
         "max_retries": 3,

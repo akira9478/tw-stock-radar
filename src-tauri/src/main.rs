@@ -32,6 +32,18 @@ struct PythonEnvInfo {
     label: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ScheduleStatus {
+    supported: bool,
+    enabled: bool,
+    task_name: String,
+    schedule_time: String,
+    log_path: String,
+    detail: String,
+}
+
+const WINDOWS_TASK_NAME: &str = "TW-Stock-Radar-Daily";
+
 #[derive(Debug, Clone)]
 enum EngineRuntime {
     /// Standalone PyInstaller sidecar bundled alongside the Tauri executable (no Python install needed).
@@ -456,6 +468,203 @@ async fn run_python_pipeline(app: AppHandle, mode: String, demo: bool) -> Result
     .map_err(|e| format!("背景任務錯誤: {e}"))?
 }
 
+/// Validate HH:MM 24-hour clock format (e.g. "16:35").
+fn is_valid_hhmm(s: &str) -> bool {
+    let parts: Vec<&str> = s.trim().split(':').collect();
+    if parts.len() != 2 || parts[0].len() != 2 || parts[1].len() != 2 {
+        return false;
+    }
+    match (parts[0].parse::<u32>(), parts[1].parse::<u32>()) {
+        (Ok(h), Ok(m)) => h <= 23 && m <= 59,
+        _ => false,
+    }
+}
+
+/// Query Windows Task Scheduler status for `TW-Stock-Radar-Daily`.
+#[tauri::command]
+fn get_windows_schedule(app: AppHandle) -> Result<ScheduleStatus, String> {
+    let paths = resolve_workspace_paths(&app)?;
+    let log_path = paths
+        .output_dir
+        .join("scheduled_daily.log")
+        .to_string_lossy()
+        .to_string();
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(ScheduleStatus {
+            supported: false,
+            enabled: false,
+            task_name: WINDOWS_TASK_NAME.to_string(),
+            schedule_time: "16:35".to_string(),
+            log_path,
+            detail: "此快捷排程僅適用於 Windows（macOS / Linux 請參考教學頁使用 cron）".to_string(),
+        })
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("schtasks.exe");
+        configure_hidden_window(&mut cmd);
+        cmd.args(["/Query", "/TN", WINDOWS_TASK_NAME, "/FO", "LIST"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        match cmd.output() {
+            Ok(out) if out.status.success() => {
+                // Read saved schedule time hint if present
+                let time_hint_path = paths.output_dir.join("schedule_time.txt");
+                let saved_time = fs::read_to_string(&time_hint_path)
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| is_valid_hhmm(s))
+                    .unwrap_or_else(|| "16:35".to_string());
+                Ok(ScheduleStatus {
+                    supported: true,
+                    enabled: true,
+                    task_name: WINDOWS_TASK_NAME.to_string(),
+                    schedule_time: saved_time.clone(),
+                    log_path,
+                    detail: format!("已啟用 Windows 工作排程（週一至週五 {saved_time} 背景靜默執行）"),
+                })
+            }
+            _ => Ok(ScheduleStatus {
+                supported: true,
+                enabled: false,
+                task_name: WINDOWS_TASK_NAME.to_string(),
+                schedule_time: "16:35".to_string(),
+                log_path,
+                detail: "尚未設定 Windows 自動排程".to_string(),
+            }),
+        }
+    }
+}
+
+/// Register or update Windows Task Scheduler weekday job (runs silently in background with no CMD popup).
+#[tauri::command]
+fn setup_windows_schedule(app: AppHandle, time_hhmm: String) -> Result<ScheduleStatus, String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, time_hhmm);
+        return Err("Windows 工作排程僅支援於 Windows 系統使用。".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let clean_time = time_hhmm.trim().to_string();
+        if !is_valid_hhmm(&clean_time) {
+            return Err("時間格式錯誤，請輸入 24 小時制 HH:MM（例如 16:35）。".to_string());
+        }
+
+        let paths = resolve_workspace_paths(&app)?;
+        ensure_config_file(&paths.config_path)?;
+        let runtime = resolve_engine_runtime()?;
+
+        let log_file = paths.output_dir.join("scheduled_daily.log");
+        let cmd_script = paths.output_dir.join("run_daily_scheduled.cmd");
+        let vbs_script = paths.output_dir.join("run_daily_silent.vbs");
+        let time_hint = paths.output_dir.join("schedule_time.txt");
+
+        let exec_line = match runtime {
+            EngineRuntime::Sidecar { executable } => format!(
+                "\"{}\" --mode daily --config \"{}\"",
+                executable.display(),
+                paths.config_path.display()
+            ),
+            EngineRuntime::NativePython {
+                executable,
+                extra_args,
+                script_path,
+                ..
+            } => {
+                let extra = if extra_args.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", extra_args.join(" "))
+                };
+                format!(
+                    "\"{}\"{extra} \"{}\" --mode daily --config \"{}\"",
+                    executable,
+                    script_path.display(),
+                    paths.config_path.display()
+                )
+            }
+        };
+
+        let bat_content = format!(
+            "@echo off\r\n\
+             chcp 65001 >nul\r\n\
+             set PYTHONUTF8=1\r\n\
+             set PYTHONIOENCODING=utf-8\r\n\
+             echo [%DATE% %TIME%] === TW-Stock-Radar Scheduled Daily Run === >> \"{}\"\r\n\
+             {exec_line} >> \"{}\" 2>&1\r\n",
+            log_file.display(),
+            log_file.display()
+        );
+        fs::write(&cmd_script, bat_content)
+            .map_err(|e| format!("寫入排程批次檔失敗: {e}"))?;
+
+        let vbs_content = format!(
+            "Set sh = CreateObject(\"Wscript.Shell\")\r\n\
+             sh.Run \"\"\"{}\"\"\", 0, False\r\n",
+            cmd_script.display()
+        );
+        fs::write(&vbs_script, vbs_content)
+            .map_err(|e| format!("寫入靜默啟動腳本失敗: {e}"))?;
+
+        let tr_arg = format!("wscript.exe //B \"{}\"", vbs_script.display());
+        let mut cmd = Command::new("schtasks.exe");
+        configure_hidden_window(&mut cmd);
+        cmd.args([
+            "/Create",
+            "/SC",
+            "WEEKLY",
+            "/D",
+            "MON,TUE,WED,THU,FRI",
+            "/TN",
+            WINDOWS_TASK_NAME,
+            "/TR",
+            &tr_arg,
+            "/ST",
+            &clean_time,
+            "/F",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+        let out = cmd
+            .output()
+            .map_err(|e| format!("呼叫 schtasks.exe 失敗: {e}"))?;
+        if !out.status.success() {
+            let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(format!("建立 Windows 工作排程失敗: {err_txt}"));
+        }
+
+        let _ = fs::write(&time_hint, &clean_time);
+        get_windows_schedule(app)
+    }
+}
+
+/// Remove Windows Task Scheduler job `TW-Stock-Radar-Daily`.
+#[tauri::command]
+fn remove_windows_schedule(app: AppHandle) -> Result<ScheduleStatus, String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        return get_windows_schedule(app);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("schtasks.exe");
+        configure_hidden_window(&mut cmd);
+        cmd.args(["/Delete", "/TN", WINDOWS_TASK_NAME, "/F"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let _ = cmd.output();
+        get_windows_schedule(app)
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -464,7 +673,10 @@ fn main() {
             read_config_yaml,
             write_config_yaml,
             read_latest_report,
-            run_python_pipeline
+            run_python_pipeline,
+            get_windows_schedule,
+            setup_windows_schedule,
+            remove_windows_schedule
         ])
         .run(tauri::generate_context!())
         .expect("error while running TW-Stock-Radar Tauri desktop application");

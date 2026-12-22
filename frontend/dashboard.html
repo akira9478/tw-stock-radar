@@ -106,6 +106,23 @@
                 <div id="tauri-progress-fill" class="meter-fill" style="width:0%;"></div>
               </div>
               <div id="tauri-console-log" class="console-log">[Tauri Console] 就緒，等待指令...</div>
+
+              <!-- Windows Weekday Auto-Scheduler -->
+              <div style="margin-top:0.8rem;padding-top:0.75rem;border-top:1px solid var(--border);">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.45rem;">
+                  <span class="eyebrow">WINDOWS WEEKDAY SCHEDULER</span>
+                  <span id="tauri-sched-status" class="tag">尚未設定排程</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                  <label for="tauri-sched-time" style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">週一至週五執行時間</label>
+                  <input type="time" id="tauri-sched-time" value="16:35" style="width:110px;padding:0.32rem 0.5rem;font-size:0.8rem;" />
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-tauri-sched-set">啟用自動排程</button>
+                  <button type="button" class="btn btn-sm" id="btn-tauri-sched-remove">移除排程</button>
+                </div>
+                <div id="tauri-sched-detail" style="font-size:0.74rem;color:var(--text-muted);margin-top:0.35rem;">
+                  使用 Windows 內建工作排程器於背景靜默執行（不跳黑框，免系統管理員權限）。
+                </div>
+              </div>
             </div>
 
             <div style="border:1px solid var(--border);border-radius:6px;padding:0.95rem;background:var(--surface-subtle);">
@@ -148,14 +165,27 @@
                       <input type="url" id="cfg-branch-endpoint" placeholder="http://127.0.0.1:8787/branch" />
                     </div>
                     <div class="cfg-field">
+                      <label for="cfg-history-years">歷史 K 線補齊／回測年數</label>
+                      <select id="cfg-history-years">
+                        <option value="1">1 年（快速）</option>
+                        <option value="2" selected>2 年（預設推薦）</option>
+                        <option value="3">3 年</option>
+                        <option value="5">5 年（溫和分批＋斷點續傳）</option>
+                        <option value="7">7 年（溫和分批＋斷點續傳）</option>
+                        <option value="10">10 年（溫和分批＋斷點續傳）</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="cfg-grid-2" style="margin-top:0.55rem;align-items:end;">
+                    <div class="cfg-field">
                       <label for="cfg-nd-threshold">隔日沖警戒門檻 (%)</label>
                       <input type="number" id="cfg-nd-threshold" min="1" max="80" step="1" value="15" />
                     </div>
+                    <label class="cfg-check" style="padding-bottom:0.35rem;">
+                      <input type="checkbox" id="cfg-exclude-nd" />
+                      <span>超過門檻自動剔除（未勾＝只做籌碼標示）</span>
+                    </label>
                   </div>
-                  <label class="cfg-check" style="margin-top:0.55rem;">
-                    <input type="checkbox" id="cfg-exclude-nd" />
-                    <span>超過隔日沖門檻時自動剔除（未勾選＝選完保留標的，僅於卡片上做籌碼警示標示）</span>
-                  </label>
                 </div>
 
                 <div class="cfg-section">

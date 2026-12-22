@@ -80,10 +80,13 @@ def _build_http_client(cfg: Dict[str, Any]) -> RateLimitedHttpClient:
 
 def run_sync_history(
     cfg: Dict[str, Any],
-    years: int = 2,
+    years: Optional[int] = None,
     demo: bool = False,
     progress_cb: Optional[Callable[[str, int, str], None]] = None,
 ) -> Dict[str, Any]:
+    use_years = int(years if years is not None else cfg.get("data_sources", {}).get("history_years", 2))
+    use_years = max(1, min(10, use_years))
+
     db_path = Path(cfg["_meta"]["db_path_resolved"])
     out_dir = Path(cfg["_meta"]["output_dir_resolved"])
     if demo:
@@ -93,7 +96,7 @@ def run_sync_history(
     if demo:
         if progress_cb:
             progress_cb("sync", 20, "Demo 模式：正在寫入虛構歷史測試資料集...")
-        latest = seed_demo_database(db, trading_days=max(120, years * 120))
+        latest = seed_demo_database(db, trading_days=max(120, use_years * 120))
         if progress_cb:
             progress_cb("sync", 100, f"Demo 歷史資料庫建立完成（最新交易日：{latest}）")
         return {"ok": True, "demo": True, "latest_trade_date": latest}
@@ -111,31 +114,42 @@ def run_sync_history(
         use_yfinance=bool(ds.get("yfinance", {}).get("enabled", True)),
         progress_cb=progress_cb,
     )
-    start_date = (dt.date.today() - dt.timedelta(days=years * 365)).isoformat()
+    start_date = (dt.date.today() - dt.timedelta(days=use_years * 365)).isoformat()
     taiex_written = history.sync_taiex_history(start_date=start_date)
 
     # Prioritize liquid stocks (at least 35% of global min_avg_turnover_twd, sorted by turnover desc)
-    # so desktop backfill completes in ~30-60 seconds instead of 1+ hour across illiquid microcaps.
     min_turn_cfg = float(cfg.get("global_filters", {}).get("min_avg_turnover_twd", 50_000_000))
     sync_min_turnover = max(15_000_000.0, min_turn_cfg * 0.35)
     symbol_pairs = db.get_liquid_stocks(min_turnover_twd=sync_min_turnover, limit=500)
+
+    # Gentle pacing for longer historical ranges (5~10 years) to avoid rate limits
+    batch_size = 25 if use_years >= 5 else 40
+    batch_delay = (2.0, 3.5) if use_years >= 5 else (1.5, 2.5)
     if progress_cb:
         progress_cb(
             "history_sync",
             24,
-            f"已篩選出 {len(symbol_pairs)} 檔具流動性之活躍股（成交金額 >= {sync_min_turnover/1e6:.0f}M），開始高速批次補齊近 {years} 年 K 線...",
+            f"已篩選出 {len(symbol_pairs)} 檔活躍股（成交金額 >= {sync_min_turnover/1e6:.0f}M），"
+            f"以溫和節奏批次補齊近 {use_years} 年 K 線（每批 {batch_size} 檔、支援斷點續傳）...",
         )
 
-    hist_stats = history.sync_symbols_history(symbol_pairs, start_date=start_date)
+    hist_stats = history.sync_symbols_history(
+        symbol_pairs,
+        start_date=start_date,
+        batch_size=batch_size,
+        batch_delay_range=batch_delay,
+    )
     coverage = db.get_history_coverage_stats()
     if progress_cb:
         progress_cb(
             "done",
             100,
-            f"歷史資料庫同步完成！加權指數 {coverage['taiex_days']} 天、具備完整 K 線活躍股 {coverage['ready_symbols_count']} 檔（本次寫入 {hist_stats['rows_written']:,} 筆）",
+            f"歷史資料庫（{use_years} 年）同步完成！加權指數 {coverage['taiex_days']} 天、"
+            f"具備完整 K 線活躍股 {coverage['ready_symbols_count']} 檔（本次寫入 {hist_stats['rows_written']:,} 筆）",
         )
     return {
         "ok": True,
+        "years": use_years,
         "daily_stats": daily_stats,
         "taiex_rows": taiex_written,
         "history_stats": hist_stats,
@@ -321,7 +335,12 @@ def main() -> int:
         action="store_true",
         help="略過網路抓取，直接使用本地 SQLite 現有資料執行分析",
     )
-    parser.add_argument("--years", type=int, default=2, help="歷史同步或回測年數")
+    parser.add_argument(
+        "--years",
+        type=int,
+        default=None,
+        help="歷史同步或回測年數（未指定時自動讀取 config.yaml，範圍 1~10 年）",
+    )
     parser.add_argument("--config", type=str, default=None, help="指定 config.yaml 路徑")
     parser.add_argument(
         "--json-progress",

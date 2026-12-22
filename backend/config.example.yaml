@@ -12,6 +12,8 @@ app:
   log_level: "INFO"
 
 data_sources:
+  # 歷史 K 線補齊年數（預設 2 年，可依需求調至 1~10 年；年份越長會自動放慢批次節奏並支援斷點續傳）
+  history_years: 2
   # 限流與重試保護機制
   rate_limit_min_sec: 1.5
   rate_limit_max_sec: 3.0
