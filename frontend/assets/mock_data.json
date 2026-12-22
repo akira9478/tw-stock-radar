@@ -1,0 +1,245 @@
+{
+  "meta": {
+    "generated_at": "2026-12-22T17:35:00+08:00",
+    "trade_date": "2026-12-22",
+    "version": "1.0.0",
+    "market_weather": {
+      "status": "BULL",
+      "label": "多頭順風區",
+      "allowed_exposure_pct": 0.80,
+      "note": "加權指數站穩月線與季線之上，允許正常水位操作（範例虛構資料）"
+    }
+  },
+  "funnel_stats": {
+    "scanned_count": 1824,
+    "preliminary_count": 34,
+    "final_picks_count": 5,
+    "chip_filtered_out": [
+      {
+        "symbol": "9102",
+        "name": "範例零組件",
+        "strategy_name": "純動能爆量突破",
+        "reason": "隔日沖分點佔比 21.4% 超過安全上限 (15%)，已自動剔除避雷"
+      }
+    ]
+  },
+  "backtest_summary": {
+    "win_rate": 0.61,
+    "reward_risk_ratio": 1.86,
+    "max_drawdown_pct": 0.074,
+    "total_return_pct": 0.284,
+    "total_trades": 64
+  },
+  "paper_portfolio": {
+    "summary": {
+      "initial_capital": 10000000,
+      "total_equity": 10245000,
+      "available_cash": 6120000,
+      "exposure_pct": 0.402,
+      "realized_pnl": 180000,
+      "unrealized_pnl": 65000,
+      "win_rate": 0.62
+    },
+    "open_positions": [
+      {
+        "symbol": "9999",
+        "name": "範例科技",
+        "direction": "LONG",
+        "strategy_name": "純動能爆量突破",
+        "entry_date": "2026-12-18",
+        "entry_price": 100.0,
+        "current_price": 106.5,
+        "shares": 10000,
+        "unrealized_pnl": 65000,
+        "unrealized_pnl_pct": 0.065,
+        "stop_loss_price": 95.0,
+        "entry_reason": "觸發【純動能爆量突破】，突破近20日新高且隔日沖分點佔比僅3.5%，於T+1開盤價自動買進100萬部位。"
+      },
+      {
+        "symbol": "6666",
+        "name": "示範半導體",
+        "direction": "LONG",
+        "strategy_name": "均線多頭量縮回測",
+        "entry_date": "2026-12-19",
+        "entry_price": 152.0,
+        "current_price": 155.5,
+        "shares": 6000,
+        "unrealized_pnl": 21000,
+        "unrealized_pnl_pct": 0.023,
+        "stop_loss_price": 144.5,
+        "entry_reason": "觸發【均線多頭量縮回測】，月線高於季線且回測月線量縮守穩，隔日沖佔比僅 4.1%，於 T+1 開盤價買進 91 萬部位。"
+      }
+    ],
+    "closed_trades": [
+      {
+        "symbol": "8888",
+        "name": "測試電子",
+        "entry_date": "2026-12-10",
+        "exit_date": "2026-12-17",
+        "entry_price": 50.0,
+        "exit_price": 57.5,
+        "net_pnl": 145000,
+        "entry_reason": "投信連買3日＋量縮回測月線不破，T+1開盤進場。",
+        "exit_reason": "盤後收盤價達預設 +15% 停利目標，自動執行獲利了結。"
+      },
+      {
+        "symbol": "3333",
+        "name": "參考生技",
+        "entry_date": "2026-12-03",
+        "exit_date": "2026-12-12",
+        "entry_price": 78.0,
+        "exit_price": 74.2,
+        "net_pnl": -48500,
+        "entry_reason": "觸發【布林通道壓縮突破】，帶寬壓縮至 9.2% 後帶量突破上軌，T+1 開盤進場。",
+        "exit_reason": "收盤跌破 20 日均線防守位 (75.0)，執行風控平倉。"
+      }
+    ],
+    "skipped_logs": [
+      {
+        "date": "2026-12-22",
+        "symbol": "7777",
+        "name": "模擬光電",
+        "strategy_name": "布林通道壓縮突破",
+        "skip_reason": "今日 T+1 開盤即跳空漲停鎖死，依撮合防呆規則無法買進，自動取消委託。"
+      },
+      {
+        "date": "2026-12-20",
+        "symbol": "9999",
+        "name": "範例科技",
+        "strategy_name": "投信連買避雷針",
+        "skip_reason": "目前模擬倉已持有該標的庫存，避免重複加碼而跳過。"
+      }
+    ]
+  },
+  "picks": [
+    {
+      "symbol": "9999",
+      "name": "範例科技",
+      "direction": "LONG",
+      "strategy_id": "momentum_breakout",
+      "strategy_name": "純動能爆量突破",
+      "backtest_win_rate": 0.58,
+      "close_price": 106.5,
+      "change_percent": 4.2,
+      "reasons": [
+        "收盤價突破近 20 日新高 (104.0)",
+        "成交量為 5 日均量的 2.2 倍",
+        "投信連續買超 3 個交易日"
+      ],
+      "chip_analysis": {
+        "day_trade_ratio": 0.25,
+        "next_day_trader_ratio": 0.035,
+        "status": "HEALTHY",
+        "note": "隔日沖分點佔比極低，籌碼結構穩定"
+      },
+      "reference_levels": {
+        "breakout_level": 104.0,
+        "support_ma20": 98.5,
+        "atr_risk_level": 95.0
+      }
+    },
+    {
+      "symbol": "6666",
+      "name": "示範半導體",
+      "direction": "LONG",
+      "strategy_id": "pullback_ma",
+      "strategy_name": "均線多頭量縮回測",
+      "backtest_win_rate": 0.63,
+      "close_price": 155.5,
+      "change_percent": 1.6,
+      "reasons": [
+        "月線 (152.8) 高於季線 (141.2)，維持中長線多頭排列",
+        "股價回測月線支撐附近獲守，乖離風險低",
+        "今日量能萎縮至 20 日均量的 72%，浮額清洗良好"
+      ],
+      "chip_analysis": {
+        "day_trade_ratio": 0.19,
+        "next_day_trader_ratio": 0.041,
+        "status": "HEALTHY",
+        "note": "波段法人主導，無明顯隔日沖主力介入"
+      },
+      "reference_levels": {
+        "breakout_level": 161.0,
+        "support_ma20": 152.8,
+        "atr_risk_level": 144.5
+      }
+    },
+    {
+      "symbol": "8888",
+      "name": "測試電子",
+      "direction": "LONG",
+      "strategy_id": "trust_buy_safe",
+      "strategy_name": "投信連買避雷針",
+      "backtest_win_rate": 0.61,
+      "close_price": 58.2,
+      "change_percent": 2.4,
+      "reasons": [
+        "投信已連續買超 4 個交易日（累計買超 4,280 張）",
+        "收盤價 (58.2) 穩健站於 20 日月線 (54.9) 之上",
+        "已啟用隔日沖避雷濾網，確保波段籌碼由機構主導"
+      ],
+      "chip_analysis": {
+        "day_trade_ratio": 0.22,
+        "next_day_trader_ratio": 0.052,
+        "status": "HEALTHY",
+        "note": "隔日沖佔比低於 12% 門檻，籌碼健康"
+      },
+      "reference_levels": {
+        "breakout_level": 59.0,
+        "support_ma20": 54.9,
+        "atr_risk_level": 52.1
+      }
+    },
+    {
+      "symbol": "5555",
+      "name": "樣本重電",
+      "direction": "SHORT",
+      "strategy_id": "breakdown_volume",
+      "strategy_name": "帶量跌破月季線",
+      "backtest_win_rate": 0.56,
+      "close_price": 103.0,
+      "change_percent": -5.1,
+      "reasons": [
+        "收盤價 (103.0) 帶量跌破月線 (109.5) 與季線 (107.2) 重要防線",
+        "下殺成交量為 5 日均量的 2.3 倍，賣壓沉重",
+        "已自動確認非平盤下禁空/停券股，且券資比僅 7.8%（低軋空風險）"
+      ],
+      "chip_analysis": {
+        "day_trade_ratio": 0.31,
+        "next_day_trader_ratio": 0.064,
+        "status": "CAUTION",
+        "note": "法人同步轉賣，短線空方動能佔優"
+      },
+      "reference_levels": {
+        "breakout_level": 107.2,
+        "support_ma20": 109.5,
+        "atr_risk_level": 112.4
+      }
+    },
+    {
+      "symbol": "4444",
+      "name": "虛擬網通",
+      "direction": "SHORT",
+      "strategy_id": "next_day_limit_up_watch",
+      "strategy_name": "隔日沖鎖漲停警戒監控",
+      "backtest_win_rate": 0.54,
+      "close_price": 64.9,
+      "change_percent": 9.81,
+      "reasons": [
+        "今日強勢鎖漲停（漲幅 +9.8%），列入隔日沖開高倒貨監控清單",
+        "分點監控確認隔日沖主力（凱基-台北、富邦-嘉義）佔比達 24.6%，隔日開高回落機率升高"
+      ],
+      "chip_analysis": {
+        "day_trade_ratio": 0.44,
+        "next_day_trader_ratio": 0.246,
+        "status": "DANGER",
+        "note": "隔日沖分點淨買佔比高達 24.6%，慎防隔日開高倒貨"
+      },
+      "reference_levels": {
+        "breakout_level": 64.9,
+        "support_ma20": 58.1,
+        "atr_risk_level": 68.5
+      }
+    }
+  ]
+}

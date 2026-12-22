@@ -1,0 +1,331 @@
+"""Core pipeline orchestrator for TW-Stock-Radar (supports --demo offline zero-config execution & --json-progress)."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import logging
+import sys
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+
+# Ensure backend directory is importable regardless of current working directory
+BACKEND_DIR = Path(__file__).resolve().parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from backtest.engine import PortfolioBacktester
+from collectors.demo_data import seed_demo_database
+from collectors.history_collector import HistoryCollector
+from collectors.http_client import RateLimitedHttpClient
+from collectors.market_collector import MarketCollector
+from config_loader import load_config
+from database import RadarDatabase
+from exporters.base import build_daily_report, export_all
+from plugins.notifier import HeadlessChartNotifier
+from portfolio.paper_engine import PaperPortfolioEngine
+from strategies.base import analyze_market_weather
+from strategies.registry import StrategyRunner
+
+
+def setup_logging(level: str = "INFO", json_progress: bool = False) -> None:
+    stream = sys.stderr if json_progress else sys.stdout
+    logging.basicConfig(
+        level=getattr(logging, level.upper(), logging.INFO),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        stream=stream,
+        force=True,
+    )
+
+
+def make_progress_emitter(json_progress: bool) -> Callable[[str, int, str], None]:
+    """Emit structured JSON progress lines on stdout when --json-progress is active (for Tauri GUI)."""
+
+    def emit(stage: str, percent: int, message: str) -> None:
+        if json_progress:
+            payload = {
+                "type": "progress",
+                "stage": stage,
+                "percent": max(0, min(100, int(percent))),
+                "message": message,
+            }
+            print(json.dumps(payload, ensure_ascii=False), flush=True)
+        else:
+            print(f"[{stage}] {percent:3d}% - {message}", flush=True)
+
+    return emit
+
+
+def _build_http_client(cfg: Dict[str, Any]) -> RateLimitedHttpClient:
+    ds = cfg.get("data_sources", {})
+    return RateLimitedHttpClient(
+        min_delay=float(ds.get("rate_limit_min_sec", 1.5)),
+        max_delay=float(ds.get("rate_limit_max_sec", 3.0)),
+        max_retries=int(ds.get("max_retries", 3)),
+        backoff_seconds=ds.get("backoff_seconds", [10, 30, 60]),
+        timeout=int(ds.get("request_timeout_sec", 20)),
+    )
+
+
+def run_sync_history(
+    cfg: Dict[str, Any],
+    years: int = 2,
+    demo: bool = False,
+    progress_cb: Optional[Callable[[str, int, str], None]] = None,
+) -> Dict[str, Any]:
+    db = RadarDatabase(cfg["_meta"]["db_path_resolved"])
+    if demo:
+        if progress_cb:
+            progress_cb("sync", 20, "Demo 模式：正在寫入虛構歷史測試資料集...")
+        latest = seed_demo_database(db, trading_days=max(120, years * 120))
+        if progress_cb:
+            progress_cb("sync", 100, f"Demo 歷史資料庫建立完成（最新交易日：{latest}）")
+        return {"ok": True, "demo": True, "latest_trade_date": latest}
+
+    http = _build_http_client(cfg)
+    market = MarketCollector(db=db, http=http, progress_cb=progress_cb)
+    daily_stats = market.sync_daily_market()
+
+    ds = cfg.get("data_sources", {})
+    history = HistoryCollector(
+        db=db,
+        http=http,
+        finmind_token=str(ds.get("finmind", {}).get("api_token", "")),
+        use_finmind=bool(ds.get("finmind", {}).get("enabled", True)),
+        use_yfinance=bool(ds.get("yfinance", {}).get("enabled", True)),
+        progress_cb=progress_cb,
+    )
+    start_date = (dt.date.today() - dt.timedelta(days=years * 365)).isoformat()
+    taiex_written = history.sync_taiex_history(start_date=start_date)
+
+    stocks = db.get_all_stocks()
+    symbol_pairs = [(sym, str(meta.get("market", "TWSE"))) for sym, meta in stocks.items()]
+    hist_stats = history.sync_symbols_history(symbol_pairs, start_date=start_date)
+    return {
+        "ok": True,
+        "daily_stats": daily_stats,
+        "taiex_rows": taiex_written,
+        "history_stats": hist_stats,
+    }
+
+
+def run_backtest_pipeline(
+    cfg: Dict[str, Any],
+    years: Optional[int] = None,
+    demo: bool = False,
+    progress_cb: Optional[Callable[[str, int, str], None]] = None,
+) -> Dict[str, Any]:
+    db = RadarDatabase(cfg["_meta"]["db_path_resolved"])
+    if demo:
+        seed_demo_database(db, trading_days=140)
+
+    backtester = PortfolioBacktester(cfg)
+    report = backtester.run(db=db, years=years, progress_cb=progress_cb)
+    out_dir = Path(cfg["_meta"]["output_dir_resolved"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    bt_path = out_dir / "backtest_report.json"
+    bt_dict = report.to_dict()
+    bt_path.write_text(json.dumps(bt_dict, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"ok": True, "path": str(bt_path), "report": bt_dict}
+
+
+def run_daily_pipeline(
+    cfg: Dict[str, Any],
+    demo: bool = False,
+    skip_network: bool = False,
+    progress_cb: Optional[Callable[[str, int, str], None]] = None,
+) -> Dict[str, Any]:
+    """Execute full daily funnel:
+    1. Sync market data (or seed deterministic fictional dataset in --demo mode)
+    2. Analyze Market Weather thermometer (TAIEX vs MA20/MA60)
+    3. Run historical backtest win-rates & pluggable long/short strategies + broker branch chip filter
+    4. Run automated 10M TWD PaperPortfolioEngine (replay recent days in --demo to populate full ledger)
+    5. Export daily_report.json & history_index.json (Local / R2 / GAS) + optional headless chart notifier
+    """
+    db_path = Path(cfg["_meta"]["db_path_resolved"])
+    out_dir = Path(cfg["_meta"]["output_dir_resolved"])
+    if demo:
+        # Isolate demo DB so user's real SQLite ledger is never polluted
+        db_path = out_dir / "tw_stock_radar_demo.db"
+
+    db = RadarDatabase(db_path)
+
+    if demo:
+        if progress_cb:
+            progress_cb("init", 10, "啟動零設定 --demo 模式：建立虛構台股測試資料庫...")
+        db.clear_paper_ledger()
+        latest_date = seed_demo_database(db, trading_days=120)
+    else:
+        if not skip_network:
+            http = _build_http_client(cfg)
+            market = MarketCollector(db=db, http=http, progress_cb=progress_cb)
+            market.sync_daily_market()
+        latest_date = db.get_latest_trade_date()
+        if not latest_date:
+            raise RuntimeError("SQLite 尚無市場資料，請先執行歷史同步或使用 --demo 測試。")
+
+    # 2. Evaluate Market Weather Thermometer
+    if progress_cb:
+        progress_cb("weather", 30, "判讀台灣加權指數大盤多空溫度計 (MA20 / MA60)...")
+    taiex_df = db.get_market_index_df("TAIEX", limit=120)
+    weather = analyze_market_weather(taiex_df, cfg.get("market_weather", {}))
+
+    # 3. Quick backtest win-rate reference
+    if progress_cb:
+        progress_cb("backtest", 40, "計算策略歷史勝率參考指標...")
+    backtester = PortfolioBacktester(cfg)
+    bt_report = backtester.run(db=db, years=1)
+
+    # 4. Run strategy funnel & automated PaperPortfolioEngine
+    runner = StrategyRunner(cfg)
+    portfolio_engine = PaperPortfolioEngine(db=db, cfg=cfg)
+
+    if demo:
+        # Replay the last 16 trading days in demo mode so open positions, closed trades, and T+1 limit-up skip logs are populated naturally
+        all_dates = db.get_trade_dates(limit=18)
+        replay_dates = all_dates[:-1] if len(all_dates) > 1 else []
+        if progress_cb:
+            progress_cb("portfolio", 55, f"Demo 模式：回放近 {len(replay_dates)} 個交易日模擬倉自動買賣與撮合防呆...")
+        for hist_date in replay_dates:
+            hist_taiex = taiex_df[taiex_df["trade_date"] <= hist_date]
+            hist_weather = analyze_market_weather(hist_taiex, cfg.get("market_weather", {}))
+            hist_res = runner.run_for_date(db=db, trade_date=hist_date, win_rates=bt_report.strategy_win_rates)
+            portfolio_engine.process_day(hist_date, hist_res["picks"], hist_weather)
+
+    if progress_cb:
+        progress_cb("funnel", 70, f"執行 {latest_date} 多空策略初選與券商分點隔日沖過濾...")
+    today_res = runner.run_for_date(
+        db=db,
+        trade_date=latest_date,
+        win_rates=bt_report.strategy_win_rates,
+        progress_cb=progress_cb,
+    )
+
+    if progress_cb:
+        progress_cb("portfolio", 85, "更新 1,000 萬全自動資金水位模擬倉帳本與白話原因紀錄...")
+    portfolio_snapshot = portfolio_engine.process_day(
+        trade_date=latest_date,
+        signals=today_res["picks"],
+        weather=weather,
+    )
+
+    # 5. Build standard daily_report.json & export to all enabled targets
+    if progress_cb:
+        progress_cb("export", 92, "匯出標準 daily_report.json 與近 10 日歷史索引...")
+    report = build_daily_report(
+        version=str(cfg.get("app", {}).get("version", "1.0.0")),
+        trade_date=latest_date,
+        weather=weather,
+        paper_portfolio=portfolio_snapshot,
+        picks=today_res["picks"],
+        backtest_summary={
+            "win_rate": round(bt_report.win_rate, 4),
+            "reward_risk_ratio": round(bt_report.reward_risk_ratio, 2),
+            "max_drawdown_pct": round(bt_report.max_drawdown_pct, 4),
+            "total_return_pct": round(bt_report.total_return_pct, 4),
+            "total_trades": bt_report.total_trades,
+        },
+        funnel_stats={
+            "scanned_count": today_res["scanned_count"],
+            "preliminary_count": today_res["preliminary_count"],
+            "final_picks_count": len(today_res["picks"]),
+            "chip_filtered_out": today_res["chip_filtered_out"],
+        },
+    )
+
+    export_results = export_all(report=report, cfg=cfg, output_dir=out_dir)
+
+    # Optional headless K-line chart notifier plugin
+    notifier = HeadlessChartNotifier(cfg=cfg, output_dir=out_dir)
+    notify_results = notifier.notify(db=db, report=report)
+
+    if progress_cb:
+        progress_cb(
+            "done",
+            100,
+            f"全部完成！共選出 {len(today_res['picks'])} 檔標的，報告已輸出至 {export_results.get('local', {}).get('latest_path', out_dir)}",
+        )
+
+    return {
+        "ok": True,
+        "demo": demo,
+        "trade_date": latest_date,
+        "picks_count": len(today_res["picks"]),
+        "exports": export_results,
+        "notify": notify_results,
+        "report": report,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="TW-Stock-Radar 跨平台台股多空動能與籌碼漏斗分析引擎"
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["daily", "sync", "backtest"],
+        default="daily",
+        help="執行模式：daily（每日選股與模擬倉）、sync（歷史補齊）、backtest（投資組合回測）",
+    )
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="一鍵零設定 Demo 模式（不需 API Key 與網路，使用虛構測試集跑通完整流程）",
+    )
+    parser.add_argument(
+        "--skip-network",
+        action="store_true",
+        help="略過網路抓取，直接使用本地 SQLite 現有資料執行分析",
+    )
+    parser.add_argument("--years", type=int, default=2, help="歷史同步或回測年數")
+    parser.add_argument("--config", type=str, default=None, help="指定 config.yaml 路徑")
+    parser.add_argument(
+        "--json-progress",
+        action="store_true",
+        help="以標準輸出 NDJSON 串流進度，供 Tauri 桌面版前端解析進度條",
+    )
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    setup_logging(cfg.get("app", {}).get("log_level", "INFO"), json_progress=args.json_progress)
+    progress_cb = make_progress_emitter(args.json_progress)
+
+    try:
+        if args.mode == "sync":
+            res = run_sync_history(cfg, years=args.years, demo=args.demo, progress_cb=progress_cb)
+        elif args.mode == "backtest":
+            res = run_backtest_pipeline(cfg, years=args.years, demo=args.demo, progress_cb=progress_cb)
+        else:
+            res = run_daily_pipeline(
+                cfg,
+                demo=args.demo,
+                skip_network=args.skip_network,
+                progress_cb=progress_cb,
+            )
+
+        if args.json_progress:
+            summary_payload = {
+                "type": "result",
+                "ok": bool(res.get("ok", True)),
+                "mode": args.mode,
+                "trade_date": res.get("trade_date", ""),
+                "picks_count": res.get("picks_count", 0),
+                "output_path": res.get("exports", {}).get("local", {}).get("latest_path")
+                or res.get("path", ""),
+            }
+            print(json.dumps(summary_payload, ensure_ascii=False), flush=True)
+        return 0
+    except Exception as exc:
+        if args.json_progress:
+            print(
+                json.dumps({"type": "error", "ok": False, "message": str(exc)}, ensure_ascii=False),
+                flush=True,
+            )
+        else:
+            logging.exception("Pipeline failed: %s", exc)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

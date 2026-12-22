@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TW-Stock-Radar｜跨平台台股多空動能與籌碼漏斗分析系統</title>
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="nav-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-mark">📡</span>
+        <span>TW-Stock-Radar</span>
+      </a>
+      <nav class="nav-links">
+        <a href="index.html" class="active">產品總覽與漏斗流程</a>
+        <a href="dashboard.html">看盤與模擬倉儀表板</a>
+        <a href="guide.html">部署與插件教學</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero Showcase -->
+    <section class="hero">
+      <div>
+        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+          <span class="pill pill-accent">開源跨平台 Win / Mac / Linux / PVE</span>
+          <span class="pill pill-healthy">零強制伺服器</span>
+          <span class="pill">免 AI API Key</span>
+        </div>
+        <h1>
+          用<span class="gradient-text">五階段量化漏斗</span><br />
+          把台股動能、隔日沖籌碼與模擬倉一次跑通
+        </h1>
+        <p class="hero-desc">
+          TW-Stock-Radar 結合免費官方盤後資料、插件式多空策略、局部券商分點隔日沖避雷網，以及
+          1,000 萬全自動資金水位模擬倉。無論使用 <strong>Tauri 桌面版</strong>一鍵離線執行，或在
+          <strong>PVE / Linux</strong> 無人值守排程雙軌推送至 R2 與 GAS，皆可零負擔運行。
+        </p>
+        <div class="hero-actions">
+          <a href="dashboard.html" class="btn btn-primary">📊 進入看盤與模擬倉儀表板</a>
+          <a href="guide.html" class="btn">📘 查看完整部署與插件教學</a>
+        </div>
+        <div style="font-size:0.84rem;color:var(--text-dim);">
+          ⚡ 支援 <code>python backend/main.py --demo</code> 零設定離線一鍵試跑，公開網頁嚴格隔離真實交易所資料。
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.9rem;">
+          <strong style="font-size:0.96rem;">🎯 系統核心指標架構</strong>
+          <span class="pill pill-accent">v1.0.0 Monorepo</span>
+        </div>
+        <div class="hero-metrics">
+          <div class="metric-box">
+            <div class="val">1,800+</div>
+            <div class="lbl">免費 TWSE / TPEx 盤後掃描</div>
+          </div>
+          <div class="metric-box">
+            <div class="val">&lt; 50 檔</div>
+            <div class="lbl">局部觸發券商分點籌碼濾網</div>
+          </div>
+          <div class="metric-box">
+            <div class="val">1,000 萬</div>
+            <div class="lbl">全自動 T+1 模擬倉水位控管</div>
+          </div>
+          <div class="metric-box">
+            <div class="val">$0 / 月</div>
+            <div class="lbl">免付費行情、免綁 AI API Key</div>
+          </div>
+        </div>
+        <div style="margin-top:1rem;padding:0.85rem;border-radius:10px;background:rgba(7,13,25,0.65);border:1px solid var(--border);font-size:0.84rem;color:var(--text-muted);">
+          💡 <strong>小白也看得懂：</strong>每筆選股、買進、平倉與未買進跳過，系統皆自動產生<span style="color:#7dd3fc;">白話文理由</span>，並附「一鍵複製 AI 複盤提示詞」。
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Visual 5-Stage Funnel Workflow Diagram -->
+    <section class="funnel-section">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:0.8rem;margin-bottom:0.9rem;">
+        <div>
+          <h2 class="section-title">🔬 互動式五階段漏斗選股作業流程圖</h2>
+          <p class="section-sub" style="margin-bottom:0;">點擊下方任意階段節點，檢視每層漏斗的過濾邏輯、防呆機制與對應後端模組。</p>
+        </div>
+        <span class="pill pill-accent">點擊節點互動檢視 ➔</span>
+      </div>
+
+      <div class="funnel-pipeline" role="tablist" aria-label="五階段選股漏斗流程">
+        <div class="funnel-node active" data-step="1" tabindex="0">
+          <span class="funnel-step-tag">STEP 01</span>
+          <h3>🌐 全市場免費 API 掃描</h3>
+          <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">TWSE / TPEx OpenAPI ＋ FinMind / yfinance 備援，三層限流防呆</p>
+          <div class="funnel-count">~1,800 檔 ➔ SQLite</div>
+        </div>
+
+        <div class="funnel-node" data-step="2" tabindex="0">
+          <span class="funnel-step-tag">STEP 02</span>
+          <h3>🧭 多空指標初選 ＋ 大盤溫度計</h3>
+          <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">大資金流動性濾網、六大多空插件策略與加權指數 MA20/MA60 判讀</p>
+          <div class="funnel-count">收斂至 &lt; 50 檔候選</div>
+        </div>
+
+        <div class="funnel-node" data-step="3" tabindex="0">
+          <span class="funnel-step-tag">STEP 03</span>
+          <h3>🛡️ 局部券商分點籌碼濾網</h3>
+          <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">當沖與隔日沖分離計算，自動剔除隔日沖佔比 &gt; 15% 地雷股</p>
+          <div class="funnel-count">籌碼健康紅綠燈</div>
+        </div>
+
+        <div class="funnel-node" data-step="4" tabindex="0">
+          <span class="funnel-step-tag">STEP 04</span>
+          <h3>💰 1,000 萬全自動模擬倉</h3>
+          <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">T+1 開盤價撮合含漲跌停防呆、大盤動態水位上限與完整進出原因</p>
+          <div class="funnel-count">SQLite 模擬帳本</div>
+        </div>
+
+        <div class="funnel-node" data-step="5" tabindex="0">
+          <span class="funnel-step-tag">STEP 05</span>
+          <h3>📋 白話報告 ＋ AI 複盤提示詞</h3>
+          <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">Local / R2 / GAS 雙軌輸出、免 Key 複製 Prompt、無頭 K 線截圖推播</p>
+          <div class="funnel-count">Tauri / Web / TG / DC</div>
+        </div>
+      </div>
+
+      <div id="funnel-detail-panel" class="funnel-detail" aria-live="polite"></div>
+    </section>
+
+    <!-- Dual Persona Architecture -->
+    <section style="margin-top:2.4rem;">
+      <h2 class="section-title">🚀 兩種使用情境，一套開源程式碼</h2>
+      <p class="section-sub">無論您是偏好圖形介面的桌面交易研究者，或是熟悉 Linux / PVE 的自動化玩家，皆能開箱即用。</p>
+      <div class="grid-3">
+        <div class="card">
+          <span class="pill pill-accent">桌面版一體化</span>
+          <h3 style="margin:0.7rem 0 0.4rem;">🖥️ Tauri 桌面控制台</h3>
+          <p style="color:var(--text-muted);font-size:0.9rem;margin:0;">
+            免架伺服器、免設 R2/GAS。直接於介面編輯本機 <code>config.yaml</code>、一鍵更新歷史庫、觸發選股與歷史回測，並即時接收 <code>--json-progress</code> 進度條。
+          </p>
+        </div>
+
+        <div class="card">
+          <span class="pill pill-healthy">無人值守自動化</span>
+          <h3 style="margin:0.7rem 0 0.4rem;">🐧 PVE / Linux 排程雙軌發布</h3>
+          <p style="color:var(--text-muted);font-size:0.9rem;margin:0;">
+            每日盤後由排程呼叫 <code>cli.py daily</code>，自動將 <code>daily_report.json</code> 雙軌推送至 Cloudflare R2 與 Google Apps Script，並可啟用無頭 K 線圖推播至 Telegram / Discord。
+          </p>
+        </div>
+
+        <div class="card">
+          <span class="pill pill-caution">開源合規展示</span>
+          <h3 style="margin:0.7rem 0 0.4rem;">🌐 GitHub Pages 零依賴儀表板</h3>
+          <p style="color:var(--text-muted);font-size:0.9rem;margin:0;">
+            純靜態 HTML/CSS/JS 零建置依賴。預設載入虛構測試資料（如 <code>9999 範例科技</code>），支援拖曳上傳本地 JSON 或貼上個人 R2/GAS URL 即時看盤與複盤。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <div class="disclaimer">
+      <strong>⚠️ 開源合規與研究免責聲明：</strong>
+      本系統 GitHub Pages 公開展示頁面嚴格隔離任何真實交易所即時或歷史報價，預設僅載入虛構代號範例資料。所有策略訊號、技術位階與模擬倉績效僅供量化交易程式架構研究參考，不構成任何投資建議。
+    </div>
+  </main>
+
+  <footer>
+    TW-Stock-Radar Open Source Monorepo • Cross-Platform Quantitative Funnel &amp; Paper Portfolio System
+  </footer>
+
+  <script src="assets/app.js"></script>
+</body>
+</html>

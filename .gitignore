@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# Database & Local Secrets (Strictly Excluded)
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+config.yaml
+.env
+.env.*
+!.env.example
+
+# Output & Runtime Artifacts
+output/*.json
+output/*.png
+backend/output/*.json
+backend/output/*.png
+logs/
+*.log
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

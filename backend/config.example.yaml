@@ -1,0 +1,142 @@
+# =============================================================================
+# TW-Stock-Radar 設定檔範本 (config.example.yaml)
+# 請複製為 config.yaml 後修改；嚴禁將含真實金鑰的 config.yaml 提交至版控！
+# 所有敏感欄位皆支援以環境變數覆蓋（例如 TW_RADAR_FINMIND_TOKEN）。
+# =============================================================================
+
+app:
+  version: "1.0.0"
+  timezone: "Asia/Taipei"
+  db_path: "../output/tw_stock_radar.db"
+  output_dir: "../output"
+  log_level: "INFO"
+
+data_sources:
+  # 限流與重試保護機制
+  rate_limit_min_sec: 1.5
+  rate_limit_max_sec: 3.0
+  max_retries: 3
+  backoff_seconds: [10, 30, 60]
+  request_timeout_sec: 20
+
+  # 免費資料源設定
+  finmind:
+    enabled: true
+    # 留空可使用免費額度；填入免費註冊 Token 可提升至 600 req/hr
+    # 亦可由環境變數 TW_RADAR_FINMIND_TOKEN 提供
+    api_token: ""
+  yfinance:
+    enabled: true
+    fallback_on_error: true
+
+  # 券商分點分析模組 ("mock" 或 "custom")
+  branch_collector:
+    provider: "mock"
+    max_symbols_to_analyze: 50
+    custom_endpoint: ""
+
+# 全局過濾器（套用於所有策略）
+global_filters:
+  min_avg_turnover_twd: 50000000   # 最小 5 日均成交金額（預設 5,000 萬台幣）
+  min_price: 15.0                  # 最低股價
+  max_price: 2000.0                # 最高股價
+  max_next_day_trader_ratio: 0.15  # 排除隔日沖分點佔比 > 15% 之標的
+
+# 大盤多空溫度計與水位上限對照
+market_weather:
+  bull_exposure_pct: 0.80          # 多頭順風（指數 > MA20 且 MA20 > MA60）
+  neutral_exposure_pct: 0.50       # 震盪整理
+  bear_exposure_pct: 0.20          # 空頭逆風（指數 < MA20 且指數 < MA60）
+
+# 插件式策略設定（可自由開關與調整參數）
+strategies:
+  momentum_breakout:
+    enabled: true
+    lookback_high_days: 20
+    volume_multiplier: 1.8
+    min_change_pct: 2.0
+  trust_buy_safe:
+    enabled: true
+    consecutive_buy_days: 3
+    max_next_day_trader_ratio: 0.12
+  pullback_ma:
+    enabled: true
+    ma_short: 5
+    ma_mid: 20
+    ma_long: 60
+    volume_shrink_ratio: 0.85
+    pullback_tolerance_pct: 0.03
+  bollinger_squeeze:
+    enabled: true
+    bb_window: 20
+    bb_std: 2.0
+    max_bandwidth: 0.12
+    volume_multiplier: 1.5
+  breakdown_volume:
+    enabled: true
+    ma_window: 20
+    ma_quarter: 60
+    volume_multiplier: 1.5
+    max_short_margin_ratio: 0.25   # 避開高券資比軋空風險
+  next_day_limit_up_watch:
+    enabled: true
+    min_next_day_trader_ratio: 0.18
+    limit_up_threshold_pct: 9.2
+
+# 1,000 萬全自動資金水位模擬倉設定
+paper_portfolio:
+  initial_capital: 10000000        # 預設 1,000 萬台幣
+  max_position_pct: 0.10           # 單一標的資金配置比例 (10% = 100 萬)
+  max_exposure_pct: 0.80           # 基準最大總持股水位上限 (80%)
+  execution_mode: "T_PLUS_1_OPEN"  # "T_PLUS_1_OPEN" (T+1開盤價含漲跌停防呆) 或 "T_CLOSE" (T日收盤價)
+  fee_rate: 0.001425               # 台股標準手續費率 0.1425%
+  fee_discount: 0.28               # 券商手續費折數 (例如 2.8 折 = 0.28)
+  tax_rate: 0.003                  # 賣出證交稅率 0.3%
+  take_profit_pct: 0.15            # 預設停利 +15%
+  stop_loss_atr_mult: 2.0          # ATR 停損參考倍數
+  enable_ma20_exit: true           # 收盤跌破 20 日均線執行風控平倉
+
+# 歷史投資組合回測引擎設定
+backtest:
+  years: 2
+  initial_capital: 10000000
+  max_positions: 8
+  max_position_pct: 0.125
+  fee_rate: 0.001425
+  fee_discount: 0.28
+  tax_rate: 0.003
+  holding_max_days: 20
+  take_profit_pct: 0.15
+  stop_loss_pct: 0.07
+
+# 共通輸出器設定（支援多軌同步備援）
+exporters:
+  local:
+    enabled: true
+    history_keep_days: 10
+  cloudflare_r2:
+    enabled: false
+    # 建議透過環境變數 TW_RADAR_R2_* 注入
+    account_id: ""
+    access_key_id: ""
+    secret_access_key: ""
+    bucket_name: ""
+    object_prefix: "tw-stock-radar"
+  gas_webhook:
+    enabled: false
+    # 建議透過環境變數 TW_RADAR_GAS_WEBHOOK_URL / TW_RADAR_GAS_TOKEN 注入
+    webhook_url: ""
+    auth_token: ""
+
+# 擴充通知插件（無頭 K 線圖生成 ＋ 推播）
+plugins:
+  notifier:
+    enabled: false
+    max_charts: 5
+    telegram:
+      enabled: false
+      bot_token: ""                # 環境變數 TW_RADAR_TG_BOT_TOKEN
+      chat_id: ""                  # 環境變數 TW_RADAR_TG_CHAT_ID
+    discord:
+      enabled: false
+      webhook_url: ""              # 環境變數 TW_RADAR_DISCORD_WEBHOOK

@@ -1,0 +1,476 @@
+"""SQLite persistence layer for market data, sync checkpoints, and paper portfolio ledger."""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+
+import pandas as pd
+
+
+SCHEMA_SQL = """
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+
+CREATE TABLE IF NOT EXISTS stocks (
+    symbol TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    market TEXT NOT NULL DEFAULT 'TWSE',
+    short_sell_banned INTEGER NOT NULL DEFAULT 0,
+    borrow_suspended INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daily_prices (
+    symbol TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    open REAL NOT NULL,
+    high REAL NOT NULL,
+    low REAL NOT NULL,
+    close REAL NOT NULL,
+    volume INTEGER NOT NULL,
+    turnover REAL NOT NULL DEFAULT 0.0,
+    change_pct REAL NOT NULL DEFAULT 0.0,
+    day_trade_volume INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (symbol, trade_date)
+);
+CREATE INDEX IF NOT EXISTS idx_daily_prices_date ON daily_prices(trade_date);
+CREATE INDEX IF NOT EXISTS idx_daily_prices_symbol_date ON daily_prices(symbol, trade_date);
+
+CREATE TABLE IF NOT EXISTS institutional_trades (
+    symbol TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    foreign_net INTEGER NOT NULL DEFAULT 0,
+    trust_net INTEGER NOT NULL DEFAULT 0,
+    dealer_net INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (symbol, trade_date)
+);
+CREATE INDEX IF NOT EXISTS idx_inst_date ON institutional_trades(trade_date);
+
+CREATE TABLE IF NOT EXISTS margin_trades (
+    symbol TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    margin_balance INTEGER NOT NULL DEFAULT 0,
+    short_balance INTEGER NOT NULL DEFAULT 0,
+    short_margin_ratio REAL NOT NULL DEFAULT 0.0,
+    short_sell_banned INTEGER NOT NULL DEFAULT 0,
+    borrow_suspended INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (symbol, trade_date)
+);
+CREATE INDEX IF NOT EXISTS idx_margin_date ON margin_trades(trade_date);
+
+CREATE TABLE IF NOT EXISTS market_index (
+    index_code TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    open REAL NOT NULL,
+    high REAL NOT NULL,
+    low REAL NOT NULL,
+    close REAL NOT NULL,
+    volume REAL NOT NULL DEFAULT 0.0,
+    PRIMARY KEY (index_code, trade_date)
+);
+CREATE INDEX IF NOT EXISTS idx_market_index_date ON market_index(index_code, trade_date);
+
+CREATE TABLE IF NOT EXISTS sync_checkpoints (
+    task_key TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    last_synced_date TEXT NOT NULL,
+    source TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (task_key, symbol)
+);
+
+CREATE TABLE IF NOT EXISTS paper_account (
+    trade_date TEXT PRIMARY KEY,
+    initial_capital REAL NOT NULL,
+    total_equity REAL NOT NULL,
+    available_cash REAL NOT NULL,
+    market_value REAL NOT NULL,
+    exposure_pct REAL NOT NULL,
+    realized_pnl REAL NOT NULL,
+    unrealized_pnl REAL NOT NULL,
+    market_weather TEXT NOT NULL DEFAULT 'BULL'
+);
+
+CREATE TABLE IF NOT EXISTS paper_trades (
+    trade_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    name TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'LONG',
+    strategy_id TEXT NOT NULL,
+    strategy_name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    signal_date TEXT NOT NULL,
+    entry_date TEXT NOT NULL,
+    entry_price REAL NOT NULL,
+    shares INTEGER NOT NULL,
+    entry_fee REAL NOT NULL DEFAULT 0.0,
+    stop_loss_price REAL NOT NULL DEFAULT 0.0,
+    take_profit_price REAL NOT NULL DEFAULT 0.0,
+    entry_reason TEXT NOT NULL,
+    exit_date TEXT,
+    exit_price REAL,
+    exit_fee REAL DEFAULT 0.0,
+    exit_tax REAL DEFAULT 0.0,
+    net_pnl REAL DEFAULT 0.0,
+    exit_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_paper_trades_status ON paper_trades(status);
+CREATE INDEX IF NOT EXISTS idx_paper_trades_symbol ON paper_trades(symbol);
+
+CREATE TABLE IF NOT EXISTS paper_pending_orders (
+    order_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    name TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'LONG',
+    action TEXT NOT NULL,
+    strategy_id TEXT NOT NULL,
+    strategy_name TEXT NOT NULL,
+    signal_date TEXT NOT NULL,
+    target_allocation REAL NOT NULL DEFAULT 0.0,
+    stop_loss_price REAL NOT NULL DEFAULT 0.0,
+    take_profit_price REAL NOT NULL DEFAULT 0.0,
+    reason TEXT NOT NULL,
+    related_trade_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'PENDING'
+);
+CREATE INDEX IF NOT EXISTS idx_pending_orders_status ON paper_pending_orders(status);
+
+CREATE TABLE IF NOT EXISTS paper_skipped_logs (
+    log_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_date TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    name TEXT NOT NULL,
+    strategy_name TEXT NOT NULL,
+    skip_reason TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_skipped_logs_date ON paper_skipped_logs(trade_date);
+"""
+
+
+class RadarDatabase:
+    """Thread-friendly SQLite wrapper for TW-Stock-Radar."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.init_schema()
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def init_schema(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(SCHEMA_SQL)
+
+    # ------------------------------------------------------------------
+    # Stocks & Market Data Upserts
+    # ------------------------------------------------------------------
+    def upsert_stocks(self, rows: Iterable[Tuple[str, str, str, int, int, str]]) -> int:
+        rows_list = list(rows)
+        if not rows_list:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO stocks (symbol, name, market, short_sell_banned, borrow_suspended, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol) DO UPDATE SET
+                    name=excluded.name,
+                    market=excluded.market,
+                    short_sell_banned=excluded.short_sell_banned,
+                    borrow_suspended=excluded.borrow_suspended,
+                    updated_at=excluded.updated_at
+                """,
+                rows_list,
+            )
+        return len(rows_list)
+
+    def upsert_daily_prices(
+        self,
+        rows: Iterable[Tuple[str, str, float, float, float, float, int, float, float, int]],
+    ) -> int:
+        rows_list = list(rows)
+        if not rows_list:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO daily_prices (
+                    symbol, trade_date, open, high, low, close, volume, turnover, change_pct, day_trade_volume
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol, trade_date) DO UPDATE SET
+                    open=excluded.open,
+                    high=excluded.high,
+                    low=excluded.low,
+                    close=excluded.close,
+                    volume=excluded.volume,
+                    turnover=excluded.turnover,
+                    change_pct=excluded.change_pct,
+                    day_trade_volume=excluded.day_trade_volume
+                """,
+                rows_list,
+            )
+        return len(rows_list)
+
+    def upsert_institutional(self, rows: Iterable[Tuple[str, str, int, int, int]]) -> int:
+        rows_list = list(rows)
+        if not rows_list:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO institutional_trades (symbol, trade_date, foreign_net, trust_net, dealer_net)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(symbol, trade_date) DO UPDATE SET
+                    foreign_net=excluded.foreign_net,
+                    trust_net=excluded.trust_net,
+                    dealer_net=excluded.dealer_net
+                """,
+                rows_list,
+            )
+        return len(rows_list)
+
+    def upsert_margin(
+        self, rows: Iterable[Tuple[str, str, int, int, float, int, int]]
+    ) -> int:
+        rows_list = list(rows)
+        if not rows_list:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO margin_trades (
+                    symbol, trade_date, margin_balance, short_balance, short_margin_ratio,
+                    short_sell_banned, borrow_suspended
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol, trade_date) DO UPDATE SET
+                    margin_balance=excluded.margin_balance,
+                    short_balance=excluded.short_balance,
+                    short_margin_ratio=excluded.short_margin_ratio,
+                    short_sell_banned=excluded.short_sell_banned,
+                    borrow_suspended=excluded.borrow_suspended
+                """,
+                rows_list,
+            )
+        return len(rows_list)
+
+    def upsert_market_index(
+        self, rows: Iterable[Tuple[str, str, float, float, float, float, float]]
+    ) -> int:
+        rows_list = list(rows)
+        if not rows_list:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO market_index (index_code, trade_date, open, high, low, close, volume)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(index_code, trade_date) DO UPDATE SET
+                    open=excluded.open,
+                    high=excluded.high,
+                    low=excluded.low,
+                    close=excluded.close,
+                    volume=excluded.volume
+                """,
+                rows_list,
+            )
+        return len(rows_list)
+
+    # ------------------------------------------------------------------
+    # Checkpoints (Breakpoint Resume)
+    # ------------------------------------------------------------------
+    def get_sync_checkpoint(self, task_key: str, symbol: str) -> Optional[str]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT last_synced_date FROM sync_checkpoints WHERE task_key=? AND symbol=?",
+                (task_key, symbol),
+            ).fetchone()
+            return str(row["last_synced_date"]) if row else None
+
+    def set_sync_checkpoint(
+        self, task_key: str, symbol: str, last_synced_date: str, source: str, updated_at: str
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO sync_checkpoints (task_key, symbol, last_synced_date, source, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(task_key, symbol) DO UPDATE SET
+                    last_synced_date=excluded.last_synced_date,
+                    source=excluded.source,
+                    updated_at=excluded.updated_at
+                """,
+                (task_key, symbol, last_synced_date, source, updated_at),
+            )
+
+    def get_existing_dates(self, symbol: str) -> set[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT trade_date FROM daily_prices WHERE symbol=?",
+                (symbol,),
+            ).fetchall()
+            return {str(r["trade_date"]) for r in rows}
+
+    # ------------------------------------------------------------------
+    # Analytical Queries
+    # ------------------------------------------------------------------
+    def get_all_stocks(self) -> Dict[str, Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM stocks").fetchall()
+            return {str(r["symbol"]): dict(r) for r in rows}
+
+    def get_latest_trade_date(self) -> Optional[str]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT MAX(trade_date) AS max_date FROM daily_prices").fetchone()
+            return str(row["max_date"]) if row and row["max_date"] else None
+
+    def get_trade_dates(self, limit: Optional[int] = None) -> List[str]:
+        sql = "SELECT DISTINCT trade_date FROM daily_prices ORDER BY trade_date ASC"
+        with self.connect() as conn:
+            rows = conn.execute(sql).fetchall()
+        dates = [str(r["trade_date"]) for r in rows]
+        return dates[-limit:] if limit else dates
+
+    def get_market_index_df(self, index_code: str = "TAIEX", limit: int = 250) -> pd.DataFrame:
+        with self.connect() as conn:
+            df = pd.read_sql_query(
+                """
+                SELECT trade_date, open, high, low, close, volume
+                FROM market_index
+                WHERE index_code = ?
+                ORDER BY trade_date DESC
+                LIMIT ?
+                """,
+                conn,
+                params=(index_code, limit),
+            )
+        if df.empty:
+            return df
+        return df.sort_values("trade_date").reset_index(drop=True)
+
+    def get_symbol_history_df(
+        self, symbol: str, end_date: Optional[str] = None, limit: int = 180
+    ) -> pd.DataFrame:
+        params: List[Any] = [symbol]
+        date_clause = ""
+        if end_date:
+            date_clause = "AND p.trade_date <= ?"
+            params.append(end_date)
+        params.append(limit)
+        sql = f"""
+            SELECT
+                p.symbol,
+                p.trade_date,
+                p.open,
+                p.high,
+                p.low,
+                p.close,
+                p.volume,
+                p.turnover,
+                p.change_pct,
+                p.day_trade_volume,
+                COALESCE(i.foreign_net, 0) AS foreign_net,
+                COALESCE(i.trust_net, 0) AS trust_net,
+                COALESCE(i.dealer_net, 0) AS dealer_net,
+                COALESCE(m.margin_balance, 0) AS margin_balance,
+                COALESCE(m.short_balance, 0) AS short_balance,
+                COALESCE(m.short_margin_ratio, 0.0) AS short_margin_ratio,
+                COALESCE(m.short_sell_banned, 0) AS short_sell_banned,
+                COALESCE(m.borrow_suspended, 0) AS borrow_suspended
+            FROM daily_prices p
+            LEFT JOIN institutional_trades i
+                ON p.symbol = i.symbol AND p.trade_date = i.trade_date
+            LEFT JOIN margin_trades m
+                ON p.symbol = m.symbol AND p.trade_date = m.trade_date
+            WHERE p.symbol = ? {date_clause}
+            ORDER BY p.trade_date DESC
+            LIMIT ?
+        """
+        with self.connect() as conn:
+            df = pd.read_sql_query(sql, conn, params=params)
+        if df.empty:
+            return df
+        return df.sort_values("trade_date").reset_index(drop=True)
+
+    def get_price_bar(self, symbol: str, trade_date: str) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM daily_prices WHERE symbol=? AND trade_date=?",
+                (symbol, trade_date),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_prev_close(self, symbol: str, trade_date: str) -> Optional[float]:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT close FROM daily_prices
+                WHERE symbol=? AND trade_date < ?
+                ORDER BY trade_date DESC
+                LIMIT 1
+                """,
+                (symbol, trade_date),
+            ).fetchone()
+            return float(row["close"]) if row else None
+
+    def get_all_prices_for_backtest(self, start_date: Optional[str] = None) -> pd.DataFrame:
+        params: List[Any] = []
+        where_clause = ""
+        if start_date:
+            where_clause = "WHERE p.trade_date >= ?"
+            params.append(start_date)
+        sql = f"""
+            SELECT
+                p.symbol,
+                COALESCE(s.name, p.symbol) AS name,
+                p.trade_date,
+                p.open,
+                p.high,
+                p.low,
+                p.close,
+                p.volume,
+                p.turnover,
+                p.change_pct,
+                p.day_trade_volume,
+                COALESCE(i.foreign_net, 0) AS foreign_net,
+                COALESCE(i.trust_net, 0) AS trust_net,
+                COALESCE(i.dealer_net, 0) AS dealer_net,
+                COALESCE(m.short_margin_ratio, 0.0) AS short_margin_ratio,
+                COALESCE(m.short_sell_banned, 0) AS short_sell_banned,
+                COALESCE(m.borrow_suspended, 0) AS borrow_suspended
+            FROM daily_prices p
+            LEFT JOIN stocks s ON p.symbol = s.symbol
+            LEFT JOIN institutional_trades i
+                ON p.symbol = i.symbol AND p.trade_date = i.trade_date
+            LEFT JOIN margin_trades m
+                ON p.symbol = m.symbol AND p.trade_date = m.trade_date
+            {where_clause}
+            ORDER BY p.symbol, p.trade_date
+        """
+        with self.connect() as conn:
+            return pd.read_sql_query(sql, conn, params=params)
+
+    # ------------------------------------------------------------------
+    # Paper Portfolio Helpers
+    # ------------------------------------------------------------------
+    def clear_paper_ledger(self) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM paper_account")
+            conn.execute("DELETE FROM paper_trades")
+            conn.execute("DELETE FROM paper_pending_orders")
+            conn.execute("DELETE FROM paper_skipped_logs")
