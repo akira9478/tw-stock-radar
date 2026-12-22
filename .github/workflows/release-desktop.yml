@@ -65,6 +65,9 @@ jobs:
             libssl-dev
 
       - name: Build & smoke-test Python Sidecar binary
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: "utf-8"
         run: python backend/build_sidecar.py
 
       - name: Build Tauri installers (and publish Draft Release on version tags)

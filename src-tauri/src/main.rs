@@ -359,7 +359,10 @@ async fn run_python_pipeline(app: AppHandle, mode: String, demo: bool) -> Result
             }
         };
 
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
         let mut child = cmd
             .spawn()

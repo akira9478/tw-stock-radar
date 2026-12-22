@@ -42,6 +42,13 @@ def detect_target_triple() -> str:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
     triple = detect_target_triple()
     ext = ".exe" if platform.system().lower() == "windows" else ""
     bin_stem = f"tw-stock-radar-engine-{triple}"
@@ -127,7 +134,7 @@ def main() -> int:
         shutil.copy2(BACKEND_DIR / "config.example.yaml", cfg_file)
 
         print(f"[build_sidecar] Smoke testing {target_path} --mode daily --demo --json-progress ...")
-        subprocess.check_call(
+        proc = subprocess.run(
             [
                 str(target_path),
                 "--mode",
@@ -136,8 +143,18 @@ def main() -> int:
                 "--json-progress",
                 "--config",
                 str(cfg_file),
-            ]
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
+        if proc.stdout:
+            print(proc.stdout)
+        if proc.returncode != 0:
+            if proc.stderr:
+                print("[build_sidecar] STDERR:\n" + proc.stderr, file=sys.stderr)
+            raise subprocess.CalledProcessError(proc.returncode, proc.args)
         report_file = tmp_dir / "output" / "daily_report.json"
         if not report_file.is_file():
             raise RuntimeError(f"Smoke test failed: {report_file} was not generated.")

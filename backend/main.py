@@ -29,6 +29,16 @@ from strategies.base import analyze_market_weather
 from strategies.registry import StrategyRunner
 
 
+def _ensure_utf8_stdio() -> None:
+    """Force UTF-8 stdout/stderr on Windows (avoids cp1252/cp950 UnicodeEncodeError & keeps Tauri IPC UTF-8)."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def setup_logging(level: str = "INFO", json_progress: bool = False) -> None:
     stream = sys.stderr if json_progress else sys.stdout
     logging.basicConfig(
@@ -259,6 +269,7 @@ def run_daily_pipeline(
 
 
 def main() -> int:
+    _ensure_utf8_stdio()
     parser = argparse.ArgumentParser(
         description="TW-Stock-Radar 跨平台台股多空動能與籌碼漏斗分析引擎"
     )
