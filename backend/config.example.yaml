@@ -29,9 +29,13 @@ data_sources:
     enabled: true
     fallback_on_error: true
 
-  # 券商分點分析模組 ("mock" 或 "custom")
+  # 券商分點與籌碼標示來源：
+  # "exchange_real" (預設：證交所真實三大法人＋當沖比標示，不造假)
+  # "finmind"       (FinMind 真實券商分點，需贊助會員 Token)
+  # "custom"        (自建分點 API URL)
+  # "mock"          (僅供離線模擬測試)
   branch_collector:
-    provider: "mock"
+    provider: "exchange_real"
     max_symbols_to_analyze: 50
     custom_endpoint: ""
 
@@ -40,7 +44,8 @@ global_filters:
   min_avg_turnover_twd: 50000000   # 最小 5 日均成交金額（預設 5,000 萬台幣）
   min_price: 15.0                  # 最低股價
   max_price: 2000.0                # 最高股價
-  max_next_day_trader_ratio: 0.15  # 排除隔日沖分點佔比 > 15% 之標的
+  max_next_day_trader_ratio: 0.15  # 隔日沖警戒／剔除門檻 (15%)
+  exclude_high_next_day_trader: false  # false=選完做籌碼警示標示不隱藏；true=超過門檻自動剔除
 
 # 大盤多空溫度計與水位上限對照
 market_weather:

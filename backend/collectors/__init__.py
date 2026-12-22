@@ -5,6 +5,8 @@ from .branch_collector import (
     BranchRecord,
     ChipAnalysisResult,
     CustomScraperCollector,
+    ExchangeRealBranchCollector,
+    FinMindBranchCollector,
     MockBranchCollector,
     build_branch_collector,
 )

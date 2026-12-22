@@ -84,7 +84,12 @@ def run_sync_history(
     demo: bool = False,
     progress_cb: Optional[Callable[[str, int, str], None]] = None,
 ) -> Dict[str, Any]:
-    db = RadarDatabase(cfg["_meta"]["db_path_resolved"])
+    db_path = Path(cfg["_meta"]["db_path_resolved"])
+    out_dir = Path(cfg["_meta"]["output_dir_resolved"])
+    if demo:
+        db_path = out_dir / "tw_stock_radar_demo.db"
+    db = RadarDatabase(db_path)
+
     if demo:
         if progress_cb:
             progress_cb("sync", 20, "Demo 模式：正在寫入虛構歷史測試資料集...")
@@ -109,14 +114,32 @@ def run_sync_history(
     start_date = (dt.date.today() - dt.timedelta(days=years * 365)).isoformat()
     taiex_written = history.sync_taiex_history(start_date=start_date)
 
-    stocks = db.get_all_stocks()
-    symbol_pairs = [(sym, str(meta.get("market", "TWSE"))) for sym, meta in stocks.items()]
+    # Prioritize liquid stocks (at least 35% of global min_avg_turnover_twd, sorted by turnover desc)
+    # so desktop backfill completes in ~30-60 seconds instead of 1+ hour across illiquid microcaps.
+    min_turn_cfg = float(cfg.get("global_filters", {}).get("min_avg_turnover_twd", 50_000_000))
+    sync_min_turnover = max(15_000_000.0, min_turn_cfg * 0.35)
+    symbol_pairs = db.get_liquid_stocks(min_turnover_twd=sync_min_turnover, limit=500)
+    if progress_cb:
+        progress_cb(
+            "history_sync",
+            24,
+            f"已篩選出 {len(symbol_pairs)} 檔具流動性之活躍股（成交金額 >= {sync_min_turnover/1e6:.0f}M），開始高速批次補齊近 {years} 年 K 線...",
+        )
+
     hist_stats = history.sync_symbols_history(symbol_pairs, start_date=start_date)
+    coverage = db.get_history_coverage_stats()
+    if progress_cb:
+        progress_cb(
+            "done",
+            100,
+            f"歷史資料庫同步完成！加權指數 {coverage['taiex_days']} 天、具備完整 K 線活躍股 {coverage['ready_symbols_count']} 檔（本次寫入 {hist_stats['rows_written']:,} 筆）",
+        )
     return {
         "ok": True,
         "daily_stats": daily_stats,
         "taiex_rows": taiex_written,
         "history_stats": hist_stats,
+        "coverage": coverage,
     }
 
 
@@ -188,7 +211,7 @@ def run_daily_pipeline(
     bt_report = backtester.run(db=db, years=1)
 
     # 4. Run strategy funnel & automated PaperPortfolioEngine
-    runner = StrategyRunner(cfg)
+    runner = StrategyRunner(cfg, demo=demo)
     portfolio_engine = PaperPortfolioEngine(db=db, cfg=cfg)
 
     if demo:
@@ -223,6 +246,13 @@ def run_daily_pipeline(
     # 5. Build standard daily_report.json & export to all enabled targets
     if progress_cb:
         progress_cb("export", 92, "匯出標準 daily_report.json 與近 10 日歷史索引...")
+    coverage = db.get_history_coverage_stats()
+    history_notice = ""
+    if coverage["ready_symbols_count"] == 0:
+        history_notice = (
+            f"已成功抓取 {today_res['scanned_count']} 檔最新盤後價量，但本地 SQLite 僅有 {coverage['trade_dates_count']} 天資料"
+            "（技術指標與均線至少需要 25 日歷史 K 線）。請先取消勾選 Demo 並點擊「更新歷史資料庫」補齊近 2 年 K 線，再重新執行選股。"
+        )
     report = build_daily_report(
         version=str(cfg.get("app", {}).get("version", "1.0.0")),
         trade_date=latest_date,
@@ -241,6 +271,8 @@ def run_daily_pipeline(
             "preliminary_count": today_res["preliminary_count"],
             "final_picks_count": len(today_res["picks"]),
             "chip_filtered_out": today_res["chip_filtered_out"],
+            "history_coverage": coverage,
+            "notice": history_notice,
         },
     )
 
@@ -325,6 +357,10 @@ def main() -> int:
                 "output_path": res.get("exports", {}).get("local", {}).get("latest_path")
                 or res.get("path", ""),
             }
+            if "coverage" in res:
+                summary_payload["coverage"] = res["coverage"]
+            if "history_stats" in res:
+                summary_payload["history_stats"] = res["history_stats"]
             print(json.dumps(summary_payload, ensure_ascii=False), flush=True)
         return 0
     except Exception as exc:

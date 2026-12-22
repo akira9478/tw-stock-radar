@@ -1,18 +1,29 @@
-"""Broker branch chip analysis using Strategy Pattern (BaseBranchCollector / MockBranchCollector / CustomScraperCollector)."""
+"""Broker branch & real chip analysis collectors using Strategy Pattern.
+
+Providers:
+- "exchange_real" (default for real mode): Uses 100% real TWSE/TPEx institutional net flows & day-trade ratio;
+  never fabricates fake broker branch percentages.
+- "finmind": Fetches real per-stock broker branch trades via FinMind `TaiwanStockTradingDailyReport`
+  (requires FinMind sponsor token; gracefully falls back to "exchange_real" if token lacks permission).
+- "custom": Fetches standardized branch JSON from user-supplied custom endpoint.
+- "mock": Deterministic simulated branch records (used automatically in `--demo` mode or when explicitly chosen).
+"""
 
 from __future__ import annotations
 
 import abc
 import hashlib
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 import requests
 
 logger = logging.getLogger(__name__)
 
-# Well-known Taiwan next-day trader ("隔日沖") broker branches for demonstration & rule engine
+FINMIND_API_URL = "https://api.finmindtrade.com/api/v4/data"
+
+# Well-known Taiwan next-day trader ("隔日沖") broker branches
 KNOWN_NEXT_DAY_BRANCHES: Dict[str, str] = {
     "9268": "凱基-台北",
     "9216": "凱基-松山",
@@ -21,6 +32,18 @@ KNOWN_NEXT_DAY_BRANCHES: Dict[str, str] = {
     "9A9Y": "永豐金-松山",
     "8888": "國泰-敦南",
 }
+
+NEXT_DAY_NAME_KEYWORDS = (
+    "凱基-台北",
+    "凱基台北",
+    "凱基-松山",
+    "凱基松山",
+    "富邦-嘉義",
+    "富邦嘉義",
+    "土城永寧",
+    "永豐金-松山",
+    "國泰-敦南",
+)
 
 NORMAL_BRANCHES: List[tuple[str, str]] = [
     ("1440", "美林"),
@@ -57,25 +80,39 @@ class BranchRecord:
 
 @dataclass
 class ChipAnalysisResult:
-    """Computed chip structure metrics separating day-trade from next-day trader concentration."""
+    """Computed chip structure metrics & transparent data-source attribution."""
 
     day_trade_ratio: float
-    next_day_trader_ratio: float
+    next_day_trader_ratio: Optional[float]  # None when no real broker branch data source is available
     status: str  # "HEALTHY", "CAUTION", "DANGER"
     note: str
-    top_next_day_branches: List[str]
+    data_source: str = "exchange_real"  # "finmind" | "custom" | "exchange_real" | "mock"
+    top_next_day_branches: List[str] = field(default_factory=list)
+    institutional_net_lots: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "day_trade_ratio": round(self.day_trade_ratio, 4),
-            "next_day_trader_ratio": round(self.next_day_trader_ratio, 4),
+            "next_day_trader_ratio": (
+                round(self.next_day_trader_ratio, 4)
+                if self.next_day_trader_ratio is not None
+                else None
+            ),
             "status": self.status,
             "note": self.note,
+            "data_source": self.data_source,
         }
+        if self.top_next_day_branches:
+            payload["top_next_day_branches"] = self.top_next_day_branches[:5]
+        if self.institutional_net_lots is not None:
+            payload["institutional_net_lots"] = self.institutional_net_lots
+        return payload
 
 
 class BaseBranchCollector(abc.ABC):
-    """Abstract base interface for broker branch chip collectors."""
+    """Abstract base interface for broker branch & chip collectors."""
+
+    source_name: str = "base"
 
     @abc.abstractmethod
     def fetch_branch_trades(
@@ -96,8 +133,12 @@ class BaseBranchCollector(abc.ABC):
         day_trade_volume: int,
         close_price: float,
         change_pct: float = 0.0,
+        foreign_net: int = 0,
+        trust_net: int = 0,
+        dealer_net: int = 0,
+        short_margin_ratio: float = 0.0,
     ) -> ChipAnalysisResult:
-        """Compute day-trade separation, next-day trader concentration ratio, and traffic-light status."""
+        """Compute day-trade separation, next-day trader ratio (if real branch records exist), and health tag."""
         records = self.fetch_branch_trades(
             symbol=symbol,
             trade_date=trade_date,
@@ -107,54 +148,260 @@ class BaseBranchCollector(abc.ABC):
         )
 
         safe_vol = max(1, int(total_volume))
-        # Separate day-trade volume: prefer official exchange day_trade_volume, fallback to branch matched shares
+        if not records:
+            # No broker branch data returned -> evaluate strictly from real exchange data (no fabrication)
+            return _analyze_from_real_exchange_only(
+                total_volume=safe_vol,
+                day_trade_volume=day_trade_volume,
+                foreign_net=foreign_net,
+                trust_net=trust_net,
+                dealer_net=dealer_net,
+                short_margin_ratio=short_margin_ratio,
+                fallback_note="",
+            )
+
         branch_intraday = sum(r.intraday_matched_shares for r in records)
         effective_day_trade = day_trade_volume if day_trade_volume > 0 else branch_intraday
         day_trade_ratio = min(0.95, max(0.0, effective_day_trade / safe_vol))
 
-        # Next-day trader net-buy concentration (excluding intraday round-trip shares)
         non_day_trade_vol = max(1, safe_vol - int(effective_day_trade * 0.5))
         next_day_net_buy = 0
         flagged_branches: List[str] = []
         for rec in records:
             is_next_day = rec.branch_id in KNOWN_NEXT_DAY_BRANCHES or any(
-                tag in rec.branch_name for tag in ("凱基-台北", "富邦-嘉義", "土城永寧", "凱基-松山")
+                kw in rec.branch_name for kw in NEXT_DAY_NAME_KEYWORDS
             )
             if is_next_day and rec.net_buy_shares > 0:
                 next_day_net_buy += rec.net_buy_shares
                 flagged_branches.append(rec.branch_name)
 
         next_day_ratio = min(0.95, max(0.0, next_day_net_buy / non_day_trade_vol))
+        inst_lots = int(round((foreign_net + trust_net + dealer_net) / 1000.0))
 
+        source_prefix = "[模擬分點] " if self.source_name == "mock" else ""
         if next_day_ratio >= 0.15:
             status = "DANGER"
             branch_txt = "、".join(flagged_branches[:3]) or "隔日沖主力分點"
-            note = f"隔日沖分點（{branch_txt}）淨買佔比高達 {next_day_ratio * 100:.1f}%，慎防隔日開高倒貨"
+            note = f"{source_prefix}隔日沖分點（{branch_txt}）淨買佔比達 {next_day_ratio * 100:.1f}%，慎防隔日開高倒貨"
         elif next_day_ratio >= 0.09 or day_trade_ratio >= 0.45:
             status = "CAUTION"
             note = (
-                f"隔日沖佔比 {next_day_ratio * 100:.1f}%、當沖比 {day_trade_ratio * 100:.1f}%，"
+                f"{source_prefix}隔日沖佔比 {next_day_ratio * 100:.1f}%、當沖比 {day_trade_ratio * 100:.1f}%，"
                 "短線籌碼略顯浮動，建議控管部位"
             )
         else:
             status = "HEALTHY"
-            note = "隔日沖分點佔比極低，波段與法人籌碼結構穩定"
+            note = f"{source_prefix}隔日沖分點佔比偏低（{next_day_ratio * 100:.1f}%），波段與法人籌碼結構穩定"
 
         return ChipAnalysisResult(
             day_trade_ratio=round(day_trade_ratio, 4),
             next_day_trader_ratio=round(next_day_ratio, 4),
             status=status,
             note=note,
+            data_source=self.source_name,
             top_next_day_branches=flagged_branches,
+            institutional_net_lots=inst_lots,
         )
 
 
-class MockBranchCollector(BaseBranchCollector):
-    """Deterministic mock broker branch collector for offline testing & filter verification.
+def _analyze_from_real_exchange_only(
+    total_volume: int,
+    day_trade_volume: int,
+    foreign_net: int,
+    trust_net: int,
+    dealer_net: int,
+    short_margin_ratio: float,
+    fallback_note: str = "",
+) -> ChipAnalysisResult:
+    """Honest chip tagging using strictly real TWSE/TPEx institutional flows & day-trade ratio."""
+    safe_vol = max(1, int(total_volume))
+    day_trade_ratio = min(0.95, max(0.0, int(day_trade_volume) / safe_vol))
+    inst_total = int(foreign_net) + int(trust_net) + int(dealer_net)
+    inst_lots = int(round(inst_total / 1000.0))
+    trust_lots = int(round(int(trust_net) / 1000.0))
+    foreign_lots = int(round(int(foreign_net) / 1000.0))
 
-    Generates realistic branch records including concentrated next-day trader cases
-    (e.g., limit-up stocks or fictional trap symbols like '4444').
+    if day_trade_ratio >= 0.50:
+        status = "DANGER"
+        base_note = (
+            f"真實當沖佔比偏高 ({day_trade_ratio * 100:.1f}%)，三大法人合計 {inst_lots:+,} 張"
+            "（未接分點資料源，僅依證交所真實籌碼標示）"
+        )
+    elif inst_total > 0 and day_trade_ratio < 0.35:
+        status = "HEALTHY"
+        base_note = (
+            f"三大法人合計買超 {inst_lots:+,} 張（外資 {foreign_lots:+,} / 投信 {trust_lots:+,}），"
+            f"真實當沖比 {day_trade_ratio * 100:.1f}%，籌碼偏向波段承接"
+        )
+    elif inst_total < 0 and day_trade_ratio >= 0.35:
+        status = "CAUTION"
+        base_note = (
+            f"三大法人轉賣 {inst_lots:+,} 張且當沖比 {day_trade_ratio * 100:.1f}%，短線籌碼略為凌亂"
+        )
+    else:
+        status = "CAUTION" if day_trade_ratio >= 0.35 else "HEALTHY"
+        base_note = (
+            f"三大法人合計 {inst_lots:+,} 張（外資 {foreign_lots:+,} / 投信 {trust_lots:+,}），"
+            f"當沖比 {day_trade_ratio * 100:.1f}%（若需隔日沖分點佔比，請於設定填入分點來源）"
+        )
+
+    full_note = f"{fallback_note}{base_note}" if fallback_note else base_note
+    return ChipAnalysisResult(
+        day_trade_ratio=round(day_trade_ratio, 4),
+        next_day_trader_ratio=None,
+        status=status,
+        note=full_note,
+        data_source="exchange_real",
+        institutional_net_lots=inst_lots,
+    )
+
+
+class ExchangeRealBranchCollector(BaseBranchCollector):
+    """Uses strictly real TWSE/TPEx institutional & day-trade data without fabricating broker branch records."""
+
+    source_name = "exchange_real"
+
+    def fetch_branch_trades(
+        self,
+        symbol: str,
+        trade_date: str,
+        total_volume: int,
+        close_price: float,
+        change_pct: float = 0.0,
+    ) -> List[BranchRecord]:
+        return []
+
+
+class FinMindBranchCollector(BaseBranchCollector):
+    """Fetches real per-stock broker branch trades via FinMind `TaiwanStockTradingDailyReport`.
+
+    Requires a FinMind Sponsor API token (`data_sources.finmind.api_token`).
+    If the token is missing or lacks permission, falls back transparently to `exchange_real` (no fake data).
     """
+
+    source_name = "finmind"
+
+    def __init__(self, api_token: str, timeout: int = 20) -> None:
+        self.api_token = api_token.strip()
+        self.timeout = timeout
+        self._last_error_note = ""
+
+    def fetch_branch_trades(
+        self,
+        symbol: str,
+        trade_date: str,
+        total_volume: int,
+        close_price: float,
+        change_pct: float = 0.0,
+    ) -> List[BranchRecord]:
+        self._last_error_note = ""
+        if not self.api_token:
+            self._last_error_note = "未填入 FinMind Token，改用交易所真實籌碼："
+            return []
+
+        try:
+            resp = requests.get(
+                FINMIND_API_URL,
+                params={
+                    "dataset": "TaiwanStockTradingDailyReport",
+                    "data_id": symbol,
+                    "start_date": trade_date,
+                    "end_date": trade_date,
+                    "token": self.api_token,
+                },
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            data = payload.get("data", []) if isinstance(payload, dict) else []
+            if not data:
+                msg = str(payload.get("msg", "")) if isinstance(payload, dict) else ""
+                if msg:
+                    logger.info("FinMind branch API for %s: %s", symbol, msg)
+                    self._last_error_note = f"FinMind 分點未回傳（{msg}），改用交易所真實籌碼："
+                return []
+
+            # Aggregate rows per securities_trader_id
+            agg: Dict[str, Dict[str, Any]] = {}
+            for row in data:
+                bid = str(row.get("securities_trader_id", "")).strip()
+                bname = str(row.get("securities_trader", bid)).strip()
+                if not bid:
+                    continue
+                buy_sh = int(float(row.get("buy", 0) or 0))
+                sell_sh = int(float(row.get("sell", 0) or 0))
+                price = float(row.get("price", close_price) or close_price)
+                entry = agg.setdefault(
+                    bid,
+                    {
+                        "name": bname,
+                        "buy_shares": 0,
+                        "sell_shares": 0,
+                        "buy_val": 0.0,
+                        "sell_val": 0.0,
+                    },
+                )
+                entry["buy_shares"] += buy_sh
+                entry["sell_shares"] += sell_sh
+                entry["buy_val"] += buy_sh * price
+                entry["sell_val"] += sell_sh * price
+
+            records: List[BranchRecord] = []
+            for bid, info in agg.items():
+                bsh = int(info["buy_shares"])
+                ssh = int(info["sell_shares"])
+                bp = round(info["buy_val"] / bsh, 2) if bsh > 0 else close_price
+                sp = round(info["sell_val"] / ssh, 2) if ssh > 0 else close_price
+                records.append(
+                    BranchRecord(
+                        branch_id=bid,
+                        branch_name=str(info["name"]),
+                        buy_shares=bsh,
+                        sell_shares=ssh,
+                        buy_price=bp,
+                        sell_price=sp,
+                    )
+                )
+            return records
+        except Exception as exc:
+            logger.warning("FinMind branch fetch failed for %s: %s", symbol, exc)
+            self._last_error_note = "FinMind 分點連線失敗，改用交易所真實籌碼："
+            return []
+
+    def analyze_chips(
+        self,
+        symbol: str,
+        trade_date: str,
+        total_volume: int,
+        day_trade_volume: int,
+        close_price: float,
+        change_pct: float = 0.0,
+        foreign_net: int = 0,
+        trust_net: int = 0,
+        dealer_net: int = 0,
+        short_margin_ratio: float = 0.0,
+    ) -> ChipAnalysisResult:
+        res = super().analyze_chips(
+            symbol=symbol,
+            trade_date=trade_date,
+            total_volume=total_volume,
+            day_trade_volume=day_trade_volume,
+            close_price=close_price,
+            change_pct=change_pct,
+            foreign_net=foreign_net,
+            trust_net=trust_net,
+            dealer_net=dealer_net,
+            short_margin_ratio=short_margin_ratio,
+        )
+        if res.data_source == "exchange_real" and self._last_error_note:
+            res.note = f"{self._last_error_note}{res.note}"
+        return res
+
+
+class MockBranchCollector(BaseBranchCollector):
+    """Deterministic simulated broker branch collector (used for --demo offline verification)."""
+
+    source_name = "mock"
 
     def fetch_branch_trades(
         self,
@@ -170,12 +417,10 @@ class MockBranchCollector(BaseBranchCollector):
 
         records: List[BranchRecord] = []
 
-        # Force high next-day trader concentration on limit-up spikes or known demo trap symbol '4444'
         is_next_day_heavy = (symbol == "4444") or (change_pct >= 9.2 and seed_val > 0.35)
         is_clean_demo = symbol in ("9999", "8888", "6666", "3333")
 
         if is_next_day_heavy:
-            # Concentrated next-day trader buying (~22% - 28% net buy)
             nd_items = list(KNOWN_NEXT_DAY_BRANCHES.items())[:3]
             weights = [0.11, 0.09, 0.06]
             for (bid, bname), w in zip(nd_items, weights):
@@ -192,7 +437,6 @@ class MockBranchCollector(BaseBranchCollector):
                     )
                 )
         elif is_clean_demo:
-            # Healthy low next-day ratio (~2.5% - 4.5%)
             bid, bname = ("9268", "凱基-台北")
             buy_sh = int(safe_vol * (0.028 + seed_val * 0.015))
             sell_sh = int(buy_sh * 0.25)
@@ -207,7 +451,6 @@ class MockBranchCollector(BaseBranchCollector):
                 )
             )
         else:
-            # Realistic distribution between 3% and 14%
             nd_ratio = 0.03 + seed_val * 0.11
             bid, bname = ("9268", "凱基-台北")
             buy_sh = int(safe_vol * nd_ratio)
@@ -223,7 +466,6 @@ class MockBranchCollector(BaseBranchCollector):
                 )
             )
 
-        # Add normal institutional / domestic branches
         for idx, (bid, bname) in enumerate(NORMAL_BRANCHES[:5]):
             frac = 0.04 + ((seed_bytes[idx + 4] % 35) / 1000.0)
             buy_sh = int(safe_vol * frac)
@@ -243,17 +485,16 @@ class MockBranchCollector(BaseBranchCollector):
 
 
 class CustomScraperCollector(BaseBranchCollector):
-    """Extension hook for user-provided broker branch scraper endpoint.
+    """Fetches real branch trades from a user-provided HTTP endpoint.
 
-    Expects JSON response:
-    [{"branch_id": "...", "branch_name": "...", "buy_shares": 100000,
-      "sell_shares": 10000, "buy_price": 100.0, "sell_price": 101.0}, ...]
+    Falls back honestly to `exchange_real` (NOT mock) if endpoint is empty or unreachable.
     """
+
+    source_name = "custom"
 
     def __init__(self, endpoint_url: str, timeout: int = 15) -> None:
         self.endpoint_url = endpoint_url.strip()
         self.timeout = timeout
-        self._fallback = MockBranchCollector()
 
     def fetch_branch_trades(
         self,
@@ -264,10 +505,8 @@ class CustomScraperCollector(BaseBranchCollector):
         change_pct: float = 0.0,
     ) -> List[BranchRecord]:
         if not self.endpoint_url:
-            logger.warning("CustomScraperCollector endpoint is empty; falling back to MockBranchCollector.")
-            return self._fallback.fetch_branch_trades(
-                symbol, trade_date, total_volume, close_price, change_pct
-            )
+            logger.warning("CustomScraperCollector endpoint is empty; using real exchange chip data.")
+            return []
         try:
             resp = requests.get(
                 self.endpoint_url,
@@ -290,15 +529,30 @@ class CustomScraperCollector(BaseBranchCollector):
                 )
             return records
         except Exception as exc:
-            logger.warning("CustomScraperCollector failed for %s (%s); using MockBranchCollector.", symbol, exc)
-            return self._fallback.fetch_branch_trades(
-                symbol, trade_date, total_volume, close_price, change_pct
-            )
+            logger.warning("CustomScraperCollector failed for %s (%s); using real exchange chip data.", symbol, exc)
+            return []
 
 
-def build_branch_collector(cfg: Dict[str, Any]) -> BaseBranchCollector:
-    bc_cfg = cfg.get("data_sources", {}).get("branch_collector", {})
-    provider = str(bc_cfg.get("provider", "mock")).lower()
+def build_branch_collector(cfg: Dict[str, Any], demo: bool = False) -> BaseBranchCollector:
+    """Resolve branch collector:
+    - In `--demo` mode: always uses MockBranchCollector for deterministic offline walkthrough.
+    - In real mode: respects `branch_collector.provider`:
+        * "exchange_real" (default): 100% real TWSE/TPEx institutional & day-trade tagging
+        * "finmind": real FinMind `TaiwanStockTradingDailyReport` using `finmind.api_token`
+        * "custom": user-supplied HTTP JSON endpoint
+        * "mock": only if user explicitly selects mock
+    """
+    if demo:
+        return MockBranchCollector()
+
+    ds = cfg.get("data_sources", {})
+    bc_cfg = ds.get("branch_collector", {})
+    provider = str(bc_cfg.get("provider", "exchange_real")).lower().strip()
+    if provider == "finmind":
+        token = str(ds.get("finmind", {}).get("api_token", ""))
+        return FinMindBranchCollector(api_token=token)
     if provider == "custom":
         return CustomScraperCollector(endpoint_url=str(bc_cfg.get("custom_endpoint", "")))
-    return MockBranchCollector()
+    if provider == "mock":
+        return MockBranchCollector()
+    return ExchangeRealBranchCollector()

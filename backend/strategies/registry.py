@@ -1,4 +1,4 @@
-"""Strategy plugin registry & multi-stage funnel runner (Market -> Preliminary -> Broker Branch Chip Filter)."""
+"""Strategy plugin registry & multi-stage funnel runner (Market -> Preliminary -> Chip Tagging / Optional Exclusion)."""
 
 from __future__ import annotations
 
@@ -32,21 +32,28 @@ class StrategyRunner:
     """Executes the funnel:
     Stage 1: Global liquidity & price filters across market universe
     Stage 2: Pluggable long/short strategy preliminary screening
-    Stage 3: Broker branch chip analysis ONLY on shortlisted (< 50) symbols
+    Stage 3: Chip tagging (and optional next-day exclusion) ONLY on shortlisted (< 50) symbols
     """
 
     def __init__(
         self,
         cfg: Dict[str, Any],
         branch_collector: Optional[BaseBranchCollector] = None,
+        demo: bool = False,
     ) -> None:
         self.cfg = cfg
+        self.demo = demo
         self.global_filter = GlobalFilter(cfg)
-        self.branch_collector = branch_collector or build_branch_collector(cfg)
+        self.branch_collector = branch_collector or build_branch_collector(cfg, demo=demo)
         self.max_branch_symbols = int(
             cfg.get("data_sources", {})
             .get("branch_collector", {})
             .get("max_symbols_to_analyze", 50)
+        )
+        # When False (default): screen first, then tag chips honestly without hiding real picks.
+        # When True: auto-exclude picks whose real/mock next_day_trader_ratio exceeds threshold.
+        self.exclude_high_next_day = bool(
+            cfg.get("global_filters", {}).get("exclude_high_next_day_trader", False)
         )
         self.strategies: List[BaseStrategy] = self._load_enabled_strategies()
 
@@ -67,15 +74,15 @@ class StrategyRunner:
         win_rates: Optional[Dict[str, float]] = None,
         progress_cb: Optional[Callable[[str, int, str], None]] = None,
     ) -> Dict[str, Any]:
-        """Run all enabled strategies on trade_date and apply broker branch chip funnel."""
+        """Run all enabled strategies on trade_date and apply chip tagging / optional exclusion."""
         stocks = db.get_all_stocks()
-        preliminary: List[tuple[StrategySignal, int, int]] = []
+        preliminary: List[tuple[StrategySignal, Dict[str, Any]]] = []
         total_scanned = len(stocks)
 
         if progress_cb:
             progress_cb("strategy_scan", 10, f"開始對 {total_scanned} 檔標的執行全局濾網與多空策略初選...")
 
-        for idx, (symbol, meta) in enumerate(stocks.items(), start=1):
+        for symbol, meta in stocks.items():
             df = db.get_symbol_history_df(symbol, end_date=trade_date, limit=120)
             if df.empty or str(df.iloc[-1]["trade_date"]) != trade_date:
                 continue
@@ -85,17 +92,22 @@ class StrategyRunner:
                 continue
 
             latest = enriched.iloc[-1]
-            vol = int(latest["volume"])
-            dt_vol = int(latest.get("day_trade_volume", 0))
+            chip_ctx = {
+                "volume": int(latest["volume"]),
+                "day_trade_volume": int(latest.get("day_trade_volume", 0)),
+                "foreign_net": int(latest.get("foreign_net", 0)),
+                "trust_net": int(latest.get("trust_net", 0)),
+                "dealer_net": int(latest.get("dealer_net", 0)),
+                "short_margin_ratio": float(latest.get("short_margin_ratio", 0.0) or 0.0),
+            }
 
             for strategy in self.strategies:
                 signal = strategy.evaluate(symbol, str(meta["name"]), enriched)
                 if signal is not None:
                     if win_rates and strategy.strategy_id in win_rates:
                         signal.backtest_win_rate = float(win_rates[strategy.strategy_id])
-                    preliminary.append((signal, vol, dt_vol))
+                    preliminary.append((signal, chip_ctx))
 
-        # Sort preliminary hits by score descending and cap branch queries to < 50 symbols
         preliminary.sort(key=lambda item: item[0].score, reverse=True)
         shortlisted = preliminary[: self.max_branch_symbols]
 
@@ -103,15 +115,14 @@ class StrategyRunner:
             progress_cb(
                 "chip_filter",
                 60,
-                f"初選入圍 {len(shortlisted)} 檔，啟動局部券商分點隔日沖籌碼過濾...",
+                f"初選入圍 {len(shortlisted)} 檔，進行籌碼狀態檢核與標示（來源：{self.branch_collector.source_name}）...",
             )
 
         final_picks: List[StrategySignal] = []
         filtered_out_by_chips: List[Dict[str, Any]] = []
         seen_symbol_dir: set[tuple[str, str]] = set()
 
-        for signal, vol, dt_vol in shortlisted:
-            # Keep strongest strategy per (symbol, direction)
+        for signal, ctx in shortlisted:
             key = (signal.symbol, signal.direction)
             if key in seen_symbol_dir:
                 continue
@@ -119,30 +130,41 @@ class StrategyRunner:
             chip = self.branch_collector.analyze_chips(
                 symbol=signal.symbol,
                 trade_date=trade_date,
-                total_volume=vol,
-                day_trade_volume=dt_vol,
+                total_volume=ctx["volume"],
+                day_trade_volume=ctx["day_trade_volume"],
                 close_price=signal.close_price,
                 change_pct=signal.change_percent,
+                foreign_net=ctx["foreign_net"],
+                trust_net=ctx["trust_net"],
+                dealer_net=ctx["dealer_net"],
+                short_margin_ratio=ctx["short_margin_ratio"],
             )
             signal.chip_analysis = chip.to_dict()
 
-            # Special rule for NextDayLimitUpWatchStrategy: only keep if next-day ratio IS high!
+            # Limit-up watch strategy
             if signal.strategy_id == "next_day_limit_up_watch":
                 min_nd = float(
                     self.cfg.get("strategies", {})
                     .get("next_day_limit_up_watch", {})
                     .get("min_next_day_trader_ratio", 0.18)
                 )
-                if chip.next_day_trader_ratio < min_nd:
-                    continue
-                signal.reasons.append(
-                    f"分點監控確認隔日沖主力佔比達 {chip.next_day_trader_ratio * 100:.1f}%，隔日開高回落機率升高"
-                )
+                if chip.next_day_trader_ratio is not None:
+                    if chip.next_day_trader_ratio < min_nd:
+                        continue
+                    signal.reasons.append(
+                        f"分點監控確認隔日沖主力佔比達 {chip.next_day_trader_ratio * 100:.1f}%，隔日開高回落機率升高"
+                    )
+                else:
+                    signal.reasons.append(
+                        "今日強勢鎖漲停（尚未啟用分點資料源，建議於盤後自行複核隔日沖主力動向）"
+                    )
                 final_picks.append(signal)
                 seen_symbol_dir.add(key)
                 continue
 
-            # Standard long/short strategies: exclude high next-day trader concentration
+            # Standard long/short strategies:
+            # Only apply automatic exclusion if (a) real/mock next_day_trader_ratio exists AND
+            # (b) exclude_high_next_day is enabled (or in demo mode). Otherwise tag transparently and keep!
             max_nd = self.global_filter.max_next_day_trader_ratio
             if signal.strategy_id == "trust_buy_safe":
                 max_nd = min(
@@ -154,7 +176,12 @@ class StrategyRunner:
                     ),
                 )
 
-            if not signal.skip_next_day_exclusion and chip.next_day_trader_ratio > max_nd:
+            should_exclude = (self.exclude_high_next_day or self.demo) and not signal.skip_next_day_exclusion
+            if (
+                should_exclude
+                and chip.next_day_trader_ratio is not None
+                and chip.next_day_trader_ratio > max_nd
+            ):
                 filtered_out_by_chips.append(
                     {
                         "symbol": signal.symbol,
@@ -175,7 +202,7 @@ class StrategyRunner:
             progress_cb(
                 "chip_filter",
                 100,
-                f"漏斗篩選完成：最終入選 {len(final_picks)} 檔（分點剔除 {len(filtered_out_by_chips)} 檔）",
+                f"漏斗篩選完成：最終入選 {len(final_picks)} 檔（籌碼剔除 {len(filtered_out_by_chips)} 檔）",
             )
 
         return {

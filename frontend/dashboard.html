@@ -109,14 +109,136 @@
             </div>
 
             <div style="border:1px solid var(--border);border-radius:6px;padding:0.95rem;background:var(--surface-subtle);">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.55rem;">
-                <span class="eyebrow">backend/config.yaml</span>
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.7rem;">
+                <div class="seg-group" role="tablist" aria-label="設定檢視模式">
+                  <button type="button" class="seg-btn active" data-cfg-tab="form">表單設定</button>
+                  <button type="button" class="seg-btn" data-cfg-tab="yaml">YAML 原碼</button>
+                </div>
                 <div style="display:flex;gap:0.4rem;">
-                  <button type="button" class="btn btn-sm" id="btn-tauri-read-cfg">讀取</button>
+                  <button type="button" class="btn btn-sm" id="btn-tauri-read-cfg">重新讀取</button>
                   <button type="button" class="btn btn-primary btn-sm" id="btn-tauri-save-cfg">儲存設定</button>
                 </div>
               </div>
-              <textarea id="tauri-config-editor" class="code-editor" placeholder="在 Tauri 桌面版點擊「讀取」即可直接編修本機 backend/config.yaml（模擬資金、水位比例、策略開關、API Keys）..."></textarea>
+
+              <!-- Graphical Form View -->
+              <div id="cfg-view-form">
+                <div class="cfg-section">
+                  <div class="cfg-section-title">
+                    <span>資料源、API Key 與券商分點標示</span>
+                    <span class="tag">選完標的後做籌碼標示</span>
+                  </div>
+                  <div class="cfg-grid-2">
+                    <div class="cfg-field">
+                      <label for="cfg-finmind-token">FinMind API Token（選填）</label>
+                      <input type="text" id="cfg-finmind-token" placeholder="留空使用免 Key 模式；填贊助 Token 可抓真實分點" autocomplete="off" />
+                    </div>
+                    <div class="cfg-field">
+                      <label for="cfg-branch-provider">券商分點與籌碼標示來源</label>
+                      <select id="cfg-branch-provider">
+                        <option value="exchange_real">交易所真實三大法人＋當沖（免 Key，不造假）</option>
+                        <option value="finmind">FinMind 真實券商分點（需贊助 Token）</option>
+                        <option value="custom">自訂分點 API URL</option>
+                        <option value="mock">模擬分點（僅離線測試）</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="cfg-grid-2" style="margin-top:0.55rem;">
+                    <div class="cfg-field" id="cfg-custom-endpoint-wrap">
+                      <label for="cfg-branch-endpoint">自訂分點 Endpoint URL（選 custom 時使用）</label>
+                      <input type="url" id="cfg-branch-endpoint" placeholder="http://127.0.0.1:8787/branch" />
+                    </div>
+                    <div class="cfg-field">
+                      <label for="cfg-nd-threshold">隔日沖警戒門檻 (%)</label>
+                      <input type="number" id="cfg-nd-threshold" min="1" max="80" step="1" value="15" />
+                    </div>
+                  </div>
+                  <label class="cfg-check" style="margin-top:0.55rem;">
+                    <input type="checkbox" id="cfg-exclude-nd" />
+                    <span>超過隔日沖門檻時自動剔除（未勾選＝選完保留標的，僅於卡片上做籌碼警示標示）</span>
+                  </label>
+                </div>
+
+                <div class="cfg-section">
+                  <div class="cfg-section-title"><span>1,000 萬模擬倉與流動性濾網</span></div>
+                  <div class="cfg-grid-3">
+                    <div class="cfg-field">
+                      <label for="cfg-initial-capital">模擬本金 (TWD)</label>
+                      <input type="number" id="cfg-initial-capital" step="100000" value="10000000" />
+                    </div>
+                    <div class="cfg-field">
+                      <label for="cfg-max-pos-pct">單筆上限 (%)</label>
+                      <input type="number" id="cfg-max-pos-pct" min="1" max="50" step="1" value="10" />
+                    </div>
+                    <div class="cfg-field">
+                      <label for="cfg-max-exp-pct">最大總水位 (%)</label>
+                      <input type="number" id="cfg-max-exp-pct" min="10" max="100" step="5" value="80" />
+                    </div>
+                  </div>
+                  <div class="cfg-grid-2" style="margin-top:0.55rem;">
+                    <div class="cfg-field">
+                      <label for="cfg-exec-mode">模擬撮合模式</label>
+                      <select id="cfg-exec-mode">
+                        <option value="T_PLUS_1_OPEN">T+1 開盤價（含漲跌停防呆）</option>
+                        <option value="T_CLOSE">T 日收盤價直接成交</option>
+                      </select>
+                    </div>
+                    <div class="cfg-field">
+                      <label for="cfg-min-turnover">最小 5 日均成交金額 (TWD)</label>
+                      <input type="number" id="cfg-min-turnover" step="5000000" value="50000000" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="cfg-section">
+                  <div class="cfg-section-title"><span>啟用策略開關</span></div>
+                  <div class="cfg-grid-2">
+                    <label class="cfg-check"><input type="checkbox" id="cfg-st-momentum" checked /><span>純動能爆量突破（多）</span></label>
+                    <label class="cfg-check"><input type="checkbox" id="cfg-st-trust" checked /><span>投信連買避雷針（多）</span></label>
+                    <label class="cfg-check"><input type="checkbox" id="cfg-st-pullback" checked /><span>均線多頭量縮回測（多）</span></label>
+                    <label class="cfg-check"><input type="checkbox" id="cfg-st-bb" checked /><span>布林通道壓縮突破（多）</span></label>
+                    <label class="cfg-check"><input type="checkbox" id="cfg-st-breakdown" checked /><span>帶量跌破月季線（空）</span></label>
+                    <label class="cfg-check"><input type="checkbox" id="cfg-st-limitup" checked /><span>隔日沖鎖漲停監控（空）</span></label>
+                  </div>
+                </div>
+
+                <details class="cfg-section cfg-details">
+                  <summary>選配：雲端同步（R2 / GAS）與截圖推播（Telegram / Discord）</summary>
+                  <div style="margin-top:0.55rem;display:flex;flex-direction:column;gap:0.65rem;">
+                    <div>
+                      <label class="cfg-check" style="margin-bottom:0.35rem;"><input type="checkbox" id="cfg-r2-enabled" /><strong>啟用 Cloudflare R2 同步</strong></label>
+                      <div class="cfg-grid-2">
+                        <div class="cfg-field"><label for="cfg-r2-account">Account ID</label><input type="text" id="cfg-r2-account" /></div>
+                        <div class="cfg-field"><label for="cfg-r2-bucket">Bucket Name</label><input type="text" id="cfg-r2-bucket" /></div>
+                        <div class="cfg-field"><label for="cfg-r2-key">Access Key ID</label><input type="text" id="cfg-r2-key" /></div>
+                        <div class="cfg-field"><label for="cfg-r2-secret">Secret Access Key</label><input type="text" id="cfg-r2-secret" /></div>
+                      </div>
+                    </div>
+                    <div>
+                      <label class="cfg-check" style="margin-bottom:0.35rem;"><input type="checkbox" id="cfg-gas-enabled" /><strong>啟用 GAS Webhook 備援</strong></label>
+                      <div class="cfg-grid-2">
+                        <div class="cfg-field"><label for="cfg-gas-url">Webhook URL</label><input type="url" id="cfg-gas-url" /></div>
+                        <div class="cfg-field"><label for="cfg-gas-token">Auth Token</label><input type="text" id="cfg-gas-token" /></div>
+                      </div>
+                    </div>
+                    <div>
+                      <label class="cfg-check" style="margin-bottom:0.35rem;"><input type="checkbox" id="cfg-notify-enabled" /><strong>啟用無頭 K 線截圖推播插件</strong></label>
+                      <div class="cfg-grid-2">
+                        <div class="cfg-field"><label for="cfg-tg-token">Telegram Bot Token</label><input type="text" id="cfg-tg-token" /></div>
+                        <div class="cfg-field"><label for="cfg-tg-chat">Telegram Chat ID</label><input type="text" id="cfg-tg-chat" /></div>
+                      </div>
+                      <div class="cfg-field" style="margin-top:0.45rem;">
+                        <label for="cfg-discord-url">Discord Webhook URL</label>
+                        <input type="url" id="cfg-discord-url" />
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              </div>
+
+              <!-- Raw YAML Editor View -->
+              <div id="cfg-view-yaml" class="hidden">
+                <textarea id="tauri-config-editor" class="code-editor" placeholder="在 Tauri 桌面版點擊「重新讀取」即可檢視或手動編修完整 config.yaml..."></textarea>
+              </div>
             </div>
           </div>
         </div>

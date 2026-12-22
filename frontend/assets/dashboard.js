@@ -77,9 +77,12 @@
       reasonsText || "（無）",
       "",
       "【三、券商分點與籌碼結構】",
+      "- 籌碼資料來源：" + (chip.data_source || "未標註"),
       "- 籌碼健康燈號：" + (chip.status || "N/A"),
       "- 當沖成交佔比：" + (Number(chip.day_trade_ratio || 0) * 100).toFixed(1) + "%",
-      "- 隔日沖主力淨買佔比：" + (Number(chip.next_day_trader_ratio || 0) * 100).toFixed(1) + "%",
+      "- 隔日沖主力淨買佔比：" + (chip.next_day_trader_ratio != null
+        ? (Number(chip.next_day_trader_ratio) * 100).toFixed(1) + "%"
+        : "未接入分點資料源（僅依證交所真實三大法人與當沖比評估）"),
       "- 籌碼備註：" + (chip.note || "無"),
       "",
       "【四、客觀技術位階參考】",
@@ -305,7 +308,11 @@
     });
 
     if (!filtered.length) {
-      grid.innerHTML = '<div class="panel panel-pad" style="grid-column:1/-1;text-align:center;color:var(--text-muted);">目前篩選條件下無入選標的。</div>';
+      const notice = currentReport && currentReport.funnel_stats && currentReport.funnel_stats.notice;
+      const msg = notice
+        ? '<strong style="display:block;margin-bottom:0.3rem;color:var(--warn);">本地歷史 K 線天數不足</strong>' + escapeHtml(notice)
+        : "目前篩選條件下無入選標的。";
+      grid.innerHTML = '<div class="panel panel-pad" style="grid-column:1/-1;text-align:center;color:var(--text-secondary);">' + msg + '</div>';
       return;
     }
 
@@ -320,10 +327,29 @@
       const chipLabel = chipStatus === "HEALTHY" ? "籌碼健康" : (chipStatus === "DANGER" ? "隔日沖警戒" : "籌碼留意");
       const chipBarColor = chipStatus === "HEALTHY" ? "var(--ok)" : (chipStatus === "DANGER" ? "var(--danger)" : "var(--warn)");
 
-      const ndRatio = Number(chip.next_day_trader_ratio || 0) * 100;
+      const hasBranchRatio = chip.next_day_trader_ratio !== null && chip.next_day_trader_ratio !== undefined;
+      const ndRatio = hasBranchRatio ? Number(chip.next_day_trader_ratio) * 100 : null;
       const dtRatio = Number(chip.day_trade_ratio || 0) * 100;
-      // Scale next-day bar against 30% max so the 15% warning threshold sits cleanly at 50%
-      const ndBarWidth = Math.min(100, (ndRatio / 30) * 100);
+      const sourceLabels = {
+        finmind: "FinMind 真實分點",
+        custom: "自訂分點源",
+        exchange_real: "證交所真實法人＋當沖",
+        mock: "模擬分點"
+      };
+      const sourceText = sourceLabels[chip.data_source] || (hasBranchRatio ? "分點分析" : "證交所真實籌碼");
+
+      // Scale bar: if branch ratio exists, 15% sits at 50%; else show day-trade ratio with 50% overheating marker at 62.5%
+      const barWidth = hasBranchRatio
+        ? Math.min(100, (ndRatio / 30) * 100)
+        : Math.min(100, (dtRatio / 80) * 100);
+      const barLimitLeft = hasBranchRatio ? 50 : 62.5;
+      const barTitle = hasBranchRatio ? "紅線標示 15% 隔日沖警戒上限" : "紅線標示 50% 當沖過熱警戒線";
+      const instLotsTxt = chip.institutional_net_lots != null
+        ? " / 三大法人 " + (Number(chip.institutional_net_lots) >= 0 ? "+" : "") + Number(chip.institutional_net_lots).toLocaleString() + " 張"
+        : "";
+      const chipMetricHtml = hasBranchRatio
+        ? '隔日沖 <strong>' + ndRatio.toFixed(1) + '%</strong> / 當沖 ' + dtRatio.toFixed(1) + '%'
+        : '真實當沖 <strong>' + dtRatio.toFixed(1) + '%</strong>' + instLotsTxt;
 
       const refs = pick.reference_levels || {};
       const chg = Number(pick.change_percent || 0);
@@ -358,12 +384,15 @@
 
             '<div class="chip-box">' +
               '<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">' +
-                '<span class="tag ' + chipTagCls + '"><span class="status-dot ' + chipDotCls + '"></span>' + chipLabel + '</span>' +
-                '<span class="num" style="font-size:0.78rem;color:var(--text-secondary);">隔日沖 <strong>' + ndRatio.toFixed(1) + '%</strong> / 當沖 ' + dtRatio.toFixed(1) + '%</span>' +
+                '<div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">' +
+                  '<span class="tag ' + chipTagCls + '"><span class="status-dot ' + chipDotCls + '"></span>' + chipLabel + '</span>' +
+                  '<span class="tag">' + escapeHtml(sourceText) + '</span>' +
+                '</div>' +
+                '<span class="num" style="font-size:0.78rem;color:var(--text-secondary);">' + chipMetricHtml + '</span>' +
               '</div>' +
-              '<div class="chip-meter" title="紅線標示 15% 隔日沖警戒上限">' +
-                '<div class="chip-meter-fill" style="width:' + ndBarWidth.toFixed(1) + '%;background:' + chipBarColor + ';"></div>' +
-                '<div class="chip-meter-limit" style="left:50%;"></div>' +
+              '<div class="chip-meter" title="' + barTitle + '">' +
+                '<div class="chip-meter-fill" style="width:' + barWidth.toFixed(1) + '%;background:' + chipBarColor + ';"></div>' +
+                '<div class="chip-meter-limit" style="left:' + barLimitLeft + '%;"></div>' +
               '</div>' +
               '<div style="font-size:0.77rem;color:var(--text-muted);">' + escapeHtml(chip.note || "") + '</div>' +
             '</div>' +
@@ -476,6 +505,235 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Lightweight Line-Aware YAML Config Reader & In-Place Patcher (Preserves Comments)
+  // ---------------------------------------------------------------------------
+  function stripInlineComment(rawVal) {
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < rawVal.length; i++) {
+      const ch = rawVal[i];
+      if (ch === "'" && !inDouble) inSingle = !inSingle;
+      else if (ch === '"' && !inSingle) inDouble = !inDouble;
+      else if (ch === "#" && !inSingle && !inDouble && (i === 0 || /\s/.test(rawVal[i - 1]))) {
+        return rawVal.slice(0, i).trim();
+      }
+    }
+    return rawVal.trim();
+  }
+
+  function parseScalar(raw) {
+    const val = stripInlineComment(raw);
+    if (val === "true" || val === "True") return true;
+    if (val === "false" || val === "False") return false;
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      return val.slice(1, -1);
+    }
+    if (/^-?\d+(\.\d+)?$/.test(val)) return Number(val);
+    return val;
+  }
+
+  function formatYamlValue(val, type) {
+    if (type === "bool") return val ? "true" : "false";
+    if (type === "number") return String(Number(val || 0));
+    const escaped = String(val == null ? "" : val).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    return '"' + escaped + '"';
+  }
+
+  function parseYamlToPathMap(yamlText) {
+    const lines = String(yamlText || "").split(/\r?\n/);
+    const stack = [];
+    const map = {};
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.trim() || line.trim().startsWith("#")) continue;
+      const m = line.match(/^(\s*)([A-Za-z0-9_]+)\s*:(.*)$/);
+      if (!m) continue;
+      const indent = m[1].length;
+      const key = m[2];
+      const rest = m[3];
+      while (stack.length && stack[stack.length - 1].indent >= indent) {
+        stack.pop();
+      }
+      const fullPath = stack.map(function (s) { return s.key; }).concat(key).join(".");
+      const valClean = stripInlineComment(rest);
+      if (valClean === "") {
+        stack.push({ indent: indent, key: key });
+      } else {
+        map[fullPath] = parseScalar(rest);
+      }
+    }
+    return map;
+  }
+
+  function patchYamlText(yamlText, updates) {
+    let lines = String(yamlText || "").split(/\r?\n/);
+    const applied = {};
+    const sectionEndLine = {};
+    const stack = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.trim() || line.trim().startsWith("#")) continue;
+      const m = line.match(/^(\s*)([A-Za-z0-9_]+)\s*:(.*)$/);
+      if (!m) continue;
+      const indent = m[1].length;
+      const key = m[2];
+      const rest = m[3];
+      while (stack.length && stack[stack.length - 1].indent >= indent) {
+        stack.pop();
+      }
+      const parentPath = stack.map(function (s) { return s.key; }).join(".");
+      const fullPath = parentPath ? parentPath + "." + key : key;
+      const valClean = stripInlineComment(rest);
+
+      if (parentPath) {
+        sectionEndLine[parentPath] = { lineIdx: i, childIndent: indent };
+      }
+
+      if (valClean === "") {
+        stack.push({ indent: indent, key: key });
+        sectionEndLine[fullPath] = { lineIdx: i, childIndent: indent + 2 };
+      } else if (Object.prototype.hasOwnProperty.call(updates, fullPath)) {
+        const spec = updates[fullPath];
+        lines[i] = m[1] + key + ": " + formatYamlValue(spec.value, spec.type);
+        applied[fullPath] = true;
+      }
+    }
+
+    // Insert any keys missing from older config.yaml files right under their parent section
+    const missing = Object.keys(updates).filter(function (k) { return !applied[k]; });
+    // Insert from bottom-most line index upward so indices stay valid
+    const insertions = [];
+    missing.forEach(function (fullPath) {
+      const parts = fullPath.split(".");
+      const leafKey = parts.pop();
+      const parentPath = parts.join(".");
+      const target = sectionEndLine[parentPath];
+      if (target) {
+        const spec = updates[fullPath];
+        const pad = " ".repeat(target.childIndent);
+        insertions.push({
+          idx: target.lineIdx + 1,
+          text: pad + leafKey + ": " + formatYamlValue(spec.value, spec.type)
+        });
+      }
+    });
+    insertions.sort(function (a, b) { return b.idx - a.idx; });
+    insertions.forEach(function (ins) {
+      lines.splice(ins.idx, 0, ins.text);
+    });
+
+    return lines.join("\n");
+  }
+
+  function populateFormFromYaml(yamlText) {
+    const m = parseYamlToPathMap(yamlText);
+    const setVal = function (id, val) {
+      const el = document.getElementById(id);
+      if (el && val !== undefined) el.value = String(val);
+    };
+    const setChk = function (id, val) {
+      const el = document.getElementById(id);
+      if (el && val !== undefined) el.checked = Boolean(val);
+    };
+
+    setVal("cfg-finmind-token", m["data_sources.finmind.api_token"] != null ? m["data_sources.finmind.api_token"] : "");
+    setVal("cfg-branch-provider", m["data_sources.branch_collector.provider"] || "exchange_real");
+    setVal("cfg-branch-endpoint", m["data_sources.branch_collector.custom_endpoint"] || "");
+    if (m["global_filters.max_next_day_trader_ratio"] != null) {
+      setVal("cfg-nd-threshold", Math.round(Number(m["global_filters.max_next_day_trader_ratio"]) * 100));
+    }
+    setChk("cfg-exclude-nd", Boolean(m["global_filters.exclude_high_next_day_trader"]));
+
+    setVal("cfg-initial-capital", m["paper_portfolio.initial_capital"] != null ? m["paper_portfolio.initial_capital"] : 10000000);
+    if (m["paper_portfolio.max_position_pct"] != null) {
+      setVal("cfg-max-pos-pct", Math.round(Number(m["paper_portfolio.max_position_pct"]) * 100));
+    }
+    if (m["paper_portfolio.max_exposure_pct"] != null) {
+      setVal("cfg-max-exp-pct", Math.round(Number(m["paper_portfolio.max_exposure_pct"]) * 100));
+    }
+    setVal("cfg-exec-mode", m["paper_portfolio.execution_mode"] || "T_PLUS_1_OPEN");
+    setVal("cfg-min-turnover", m["global_filters.min_avg_turnover_twd"] != null ? m["global_filters.min_avg_turnover_twd"] : 50000000);
+
+    setChk("cfg-st-momentum", m["strategies.momentum_breakout.enabled"] !== false);
+    setChk("cfg-st-trust", m["strategies.trust_buy_safe.enabled"] !== false);
+    setChk("cfg-st-pullback", m["strategies.pullback_ma.enabled"] !== false);
+    setChk("cfg-st-bb", m["strategies.bollinger_squeeze.enabled"] !== false);
+    setChk("cfg-st-breakdown", m["strategies.breakdown_volume.enabled"] !== false);
+    setChk("cfg-st-limitup", m["strategies.next_day_limit_up_watch.enabled"] !== false);
+
+    setChk("cfg-r2-enabled", Boolean(m["exporters.cloudflare_r2.enabled"]));
+    setVal("cfg-r2-account", m["exporters.cloudflare_r2.account_id"] || "");
+    setVal("cfg-r2-bucket", m["exporters.cloudflare_r2.bucket_name"] || "");
+    setVal("cfg-r2-key", m["exporters.cloudflare_r2.access_key_id"] || "");
+    setVal("cfg-r2-secret", m["exporters.cloudflare_r2.secret_access_key"] || "");
+
+    setChk("cfg-gas-enabled", Boolean(m["exporters.gas_webhook.enabled"]));
+    setVal("cfg-gas-url", m["exporters.gas_webhook.webhook_url"] || "");
+    setVal("cfg-gas-token", m["exporters.gas_webhook.auth_token"] || "");
+
+    setChk("cfg-notify-enabled", Boolean(m["plugins.notifier.enabled"]));
+    setVal("cfg-tg-token", m["plugins.notifier.telegram.bot_token"] || "");
+    setVal("cfg-tg-chat", m["plugins.notifier.telegram.chat_id"] || "");
+    setVal("cfg-discord-url", m["plugins.notifier.discord.webhook_url"] || "");
+
+    syncCustomEndpointVisibility();
+  }
+
+  function applyFormToYaml(baseYaml) {
+    const val = function (id) { return (document.getElementById(id) || {}).value || ""; };
+    const chk = function (id) { return Boolean((document.getElementById(id) || {}).checked); };
+
+    const tgToken = val("cfg-tg-token").trim();
+    const tgChat = val("cfg-tg-chat").trim();
+    const dcUrl = val("cfg-discord-url").trim();
+    const notifyOn = chk("cfg-notify-enabled");
+
+    const updates = {
+      "data_sources.finmind.api_token": { value: val("cfg-finmind-token").trim(), type: "string" },
+      "data_sources.branch_collector.provider": { value: val("cfg-branch-provider"), type: "string" },
+      "data_sources.branch_collector.custom_endpoint": { value: val("cfg-branch-endpoint").trim(), type: "string" },
+      "global_filters.min_avg_turnover_twd": { value: Number(val("cfg-min-turnover") || 50000000), type: "number" },
+      "global_filters.max_next_day_trader_ratio": { value: Number((Number(val("cfg-nd-threshold") || 15) / 100).toFixed(4)), type: "number" },
+      "global_filters.exclude_high_next_day_trader": { value: chk("cfg-exclude-nd"), type: "bool" },
+      "paper_portfolio.initial_capital": { value: Number(val("cfg-initial-capital") || 10000000), type: "number" },
+      "paper_portfolio.max_position_pct": { value: Number((Number(val("cfg-max-pos-pct") || 10) / 100).toFixed(4)), type: "number" },
+      "paper_portfolio.max_exposure_pct": { value: Number((Number(val("cfg-max-exp-pct") || 80) / 100).toFixed(4)), type: "number" },
+      "paper_portfolio.execution_mode": { value: val("cfg-exec-mode"), type: "string" },
+      "strategies.momentum_breakout.enabled": { value: chk("cfg-st-momentum"), type: "bool" },
+      "strategies.trust_buy_safe.enabled": { value: chk("cfg-st-trust"), type: "bool" },
+      "strategies.pullback_ma.enabled": { value: chk("cfg-st-pullback"), type: "bool" },
+      "strategies.bollinger_squeeze.enabled": { value: chk("cfg-st-bb"), type: "bool" },
+      "strategies.breakdown_volume.enabled": { value: chk("cfg-st-breakdown"), type: "bool" },
+      "strategies.next_day_limit_up_watch.enabled": { value: chk("cfg-st-limitup"), type: "bool" },
+      "exporters.cloudflare_r2.enabled": { value: chk("cfg-r2-enabled"), type: "bool" },
+      "exporters.cloudflare_r2.account_id": { value: val("cfg-r2-account").trim(), type: "string" },
+      "exporters.cloudflare_r2.bucket_name": { value: val("cfg-r2-bucket").trim(), type: "string" },
+      "exporters.cloudflare_r2.access_key_id": { value: val("cfg-r2-key").trim(), type: "string" },
+      "exporters.cloudflare_r2.secret_access_key": { value: val("cfg-r2-secret").trim(), type: "string" },
+      "exporters.gas_webhook.enabled": { value: chk("cfg-gas-enabled"), type: "bool" },
+      "exporters.gas_webhook.webhook_url": { value: val("cfg-gas-url").trim(), type: "string" },
+      "exporters.gas_webhook.auth_token": { value: val("cfg-gas-token").trim(), type: "string" },
+      "plugins.notifier.enabled": { value: notifyOn, type: "bool" },
+      "plugins.notifier.telegram.enabled": { value: notifyOn && Boolean(tgToken && tgChat), type: "bool" },
+      "plugins.notifier.telegram.bot_token": { value: tgToken, type: "string" },
+      "plugins.notifier.telegram.chat_id": { value: tgChat, type: "string" },
+      "plugins.notifier.discord.enabled": { value: notifyOn && Boolean(dcUrl), type: "bool" },
+      "plugins.notifier.discord.webhook_url": { value: dcUrl, type: "string" }
+    };
+    return patchYamlText(baseYaml, updates);
+  }
+
+  function syncCustomEndpointVisibility() {
+    const providerEl = document.getElementById("cfg-branch-provider");
+    const wrap = document.getElementById("cfg-custom-endpoint-wrap");
+    if (!providerEl || !wrap) return;
+    wrap.style.opacity = providerEl.value === "custom" ? "1" : "0.55";
+  }
+
+  let activeCfgTab = "form";
+
+  // ---------------------------------------------------------------------------
   // Tauri Native Desktop Console Bridge
   // ---------------------------------------------------------------------------
   function appendTauriLog(line) {
@@ -528,6 +786,7 @@
       try {
         const rawCfg = await invoke("read_config_yaml");
         document.getElementById("tauri-config-editor").value = rawCfg;
+        populateFormFromYaml(rawCfg);
       } catch (e) {
         appendTauriLog("[Config] " + e);
       }
@@ -589,6 +848,31 @@
       }
     });
 
+    // Config Form <-> YAML Tab Switcher
+    document.querySelectorAll("[data-cfg-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const nextTab = btn.getAttribute("data-cfg-tab");
+        const editor = document.getElementById("tauri-config-editor");
+        if (nextTab === "yaml" && activeCfgTab === "form" && editor.value.trim()) {
+          editor.value = applyFormToYaml(editor.value);
+        } else if (nextTab === "form" && activeCfgTab === "yaml" && editor.value.trim()) {
+          populateFormFromYaml(editor.value);
+        }
+        activeCfgTab = nextTab;
+        document.querySelectorAll("[data-cfg-tab]").forEach(function (b) {
+          b.classList.toggle("active", b === btn);
+        });
+        document.getElementById("cfg-view-form").classList.toggle("hidden", nextTab !== "form");
+        document.getElementById("cfg-view-yaml").classList.toggle("hidden", nextTab !== "yaml");
+      });
+    });
+
+    const branchSel = document.getElementById("cfg-branch-provider");
+    if (branchSel) {
+      branchSel.addEventListener("change", syncCustomEndpointVisibility);
+      syncCustomEndpointVisibility();
+    }
+
     document.getElementById("btn-tauri-read-cfg").addEventListener("click", async function () {
       const inv = getTauriInvoke();
       if (!inv) {
@@ -596,8 +880,10 @@
         return;
       }
       try {
-        document.getElementById("tauri-config-editor").value = await inv("read_config_yaml");
-        window.RadarApp.showToast("已載入 backend/config.yaml");
+        const rawCfg = await inv("read_config_yaml");
+        document.getElementById("tauri-config-editor").value = rawCfg;
+        populateFormFromYaml(rawCfg);
+        window.RadarApp.showToast("已重新載入 config.yaml");
       } catch (err) {
         window.RadarApp.showToast("讀取失敗：" + err);
       }
@@ -610,8 +896,16 @@
         return;
       }
       try {
-        await inv("write_config_yaml", { content: document.getElementById("tauri-config-editor").value });
-        window.RadarApp.showToast("已儲存 backend/config.yaml");
+        const editor = document.getElementById("tauri-config-editor");
+        let finalYaml = editor.value;
+        if (activeCfgTab === "form") {
+          finalYaml = applyFormToYaml(finalYaml);
+          editor.value = finalYaml;
+        } else {
+          populateFormFromYaml(finalYaml);
+        }
+        await inv("write_config_yaml", { content: finalYaml });
+        window.RadarApp.showToast("已儲存設定至本機 config.yaml");
       } catch (err) {
         window.RadarApp.showToast("儲存失敗：" + err);
       }

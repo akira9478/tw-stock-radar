@@ -29,7 +29,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "finmind": {"enabled": True, "api_token": ""},
         "yfinance": {"enabled": True, "fallback_on_error": True},
         "branch_collector": {
-            "provider": "mock",
+            "provider": "exchange_real",
             "max_symbols_to_analyze": 50,
             "custom_endpoint": "",
         },
@@ -39,6 +39,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "min_price": 15.0,
         "max_price": 2000.0,
         "max_next_day_trader_ratio": 0.15,
+        "exclude_high_next_day_trader": False,
     },
     "market_weather": {
         "bull_exposure_pct": 0.80,

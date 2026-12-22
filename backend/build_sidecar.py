@@ -106,6 +106,14 @@ def main() -> int:
     for mod in hidden_imports:
         cmd.extend(["--hidden-import", mod])
 
+    # Collect SSL certs and yfinance/curl_cffi data/binaries so historical backfill works in frozen binaries
+    for pkg in ("certifi", "yfinance", "curl_cffi"):
+        try:
+            __import__(pkg)
+            cmd.extend(["--collect-all", pkg])
+        except ImportError:
+            pass
+
     cmd.append(str(BACKEND_DIR / "main.py"))
 
     print(f"[build_sidecar] Target triple: {triple}")

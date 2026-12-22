@@ -292,14 +292,19 @@ class PaperPortfolioEngine:
                 )
                 continue
 
-            chip_nd = float(sig.chip_analysis.get("next_day_trader_ratio", 0.0))
+            chip_nd = sig.chip_analysis.get("next_day_trader_ratio")
+            chip_dt = float(sig.chip_analysis.get("day_trade_ratio", 0.0) or 0.0)
             stop_loss = float(sig.reference_levels.get("atr_risk_level", sig.close_price * 0.93))
             take_profit = round(sig.close_price * (1.0 + self.take_profit_pct), 2)
             lead_reason = sig.reasons[0] if sig.reasons else "符合策略進場條件"
             alloc_wan = int(round((cur_equity * self.max_position_pct) / 10_000))
             fill_desc = "T 日收盤價" if self.execution_mode == "T_CLOSE" else "T+1 開盤價"
+            if chip_nd is not None:
+                chip_desc = f"隔日沖分點佔比 {float(chip_nd) * 100:.1f}%"
+            else:
+                chip_desc = f"真實當沖比 {chip_dt * 100:.1f}%（籌碼燈號 {sig.chip_analysis.get('status', 'N/A')}）"
             entry_reason = (
-                f"觸發【{sig.strategy_name}】，{lead_reason}，且隔日沖分點佔比僅 {chip_nd * 100:.1f}%，"
+                f"觸發【{sig.strategy_name}】，{lead_reason}，且{chip_desc}，"
                 f"於{fill_desc}自動規劃買進約 {alloc_wan} 萬部位。"
             )
 

@@ -334,6 +334,54 @@ class RadarDatabase:
             rows = conn.execute("SELECT * FROM stocks").fetchall()
             return {str(r["symbol"]): dict(r) for r in rows}
 
+    def get_liquid_stocks(
+        self, min_turnover_twd: float = 15_000_000.0, limit: int = 500
+    ) -> List[Tuple[str, str]]:
+        """Return (symbol, market) pairs sorted by latest daily turnover descending."""
+        latest = self.get_latest_trade_date()
+        with self.connect() as conn:
+            if latest:
+                rows = conn.execute(
+                    """
+                    SELECT p.symbol, COALESCE(s.market, 'TWSE') AS market
+                    FROM daily_prices p
+                    LEFT JOIN stocks s ON p.symbol = s.symbol
+                    WHERE p.trade_date = ? AND p.turnover >= ?
+                    ORDER BY p.turnover DESC
+                    LIMIT ?
+                    """,
+                    (latest, min_turnover_twd, limit),
+                ).fetchall()
+                if rows:
+                    return [(str(r["symbol"]), str(r["market"])) for r in rows]
+            rows = conn.execute(
+                "SELECT symbol, market FROM stocks ORDER BY symbol ASC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [(str(r["symbol"]), str(r["market"])) for r in rows]
+
+    def get_history_coverage_stats(self) -> Dict[str, int]:
+        """Return diagnostic counts showing how many stocks have >=25 days of K-line history."""
+        with self.connect() as conn:
+            total_dates = conn.execute(
+                "SELECT COUNT(DISTINCT trade_date) AS c FROM daily_prices"
+            ).fetchone()["c"]
+            ready_symbols = conn.execute(
+                """
+                SELECT COUNT(*) AS c FROM (
+                    SELECT symbol FROM daily_prices GROUP BY symbol HAVING COUNT(*) >= 25
+                )
+                """
+            ).fetchone()["c"]
+            taiex_days = conn.execute(
+                "SELECT COUNT(*) AS c FROM market_index WHERE index_code='TAIEX'"
+            ).fetchone()["c"]
+        return {
+            "trade_dates_count": int(total_dates or 0),
+            "ready_symbols_count": int(ready_symbols or 0),
+            "taiex_days": int(taiex_days or 0),
+        }
+
     def get_latest_trade_date(self) -> Optional[str]:
         with self.connect() as conn:
             row = conn.execute("SELECT MAX(trade_date) AS max_date FROM daily_prices").fetchone()
