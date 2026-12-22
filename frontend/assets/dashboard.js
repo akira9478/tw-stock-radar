@@ -1,10 +1,9 @@
-/* TW-Stock-Radar Dashboard Controller
- * Supports:
- * 1. Built-in fictional mock_data.json
- * 2. Local JSON upload / drag-and-drop
- * 3. Remote Cloudflare R2 + GAS Webhook dual failover
- * 4. Tauri Desktop native bridge (config.yaml editor + live Python --json-progress streaming)
- * 5. Zero-API-Key AI Review Prompt generator & clipboard copy
+/* TW-Stock-Radar Dashboard Controller (Institutional Fintech UI)
+ * - Built-in fictional mock_data.json
+ * - Local JSON upload / drag-and-drop
+ * - Cloudflare R2 + GAS Webhook dual failover
+ * - Tauri Desktop native Python bridge (config.yaml + --json-progress streaming)
+ * - Zero-API-Key AI Review Prompt one-click copy & preview modal
  */
 
 (function () {
@@ -29,7 +28,7 @@
   function formatSignedTwd(val) {
     const num = Number(val || 0);
     const sign = num > 0 ? "+" : "";
-    return sign + new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 0 }).format(num) + " 元";
+    return sign + new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 0 }).format(num);
   }
 
   function getTauriInvoke() {
@@ -92,7 +91,7 @@
       "1. 評估此型態與成交量結構是否具備延續性，是否存在假突破或乖離過大風險？",
       "2. 針對目前的當沖比與隔日沖佔比，說明明日開盤常見的洗盤或倒貨劇本應如何觀察？",
       "3. 以突破位與 ATR 風險參考線評估潛在盈虧比，若執行 T+1 開盤進場應注意哪些條件（例如開高過多或跌破防守位）？",
-      "4. 列出 3 項我明日盤中或盤後應該追蹤的關鍵失效條件（Invalidation Criteria）。"
+      "4. 列出 3 項明日盤中或盤後應該追蹤的關鍵失效條件（Invalidation Criteria）。"
     ].join("\n");
   }
 
@@ -111,6 +110,19 @@
     document.body.removeChild(ta);
   }
 
+  function openPromptModal(pick) {
+    const modal = document.getElementById("prompt-modal");
+    const title = document.getElementById("prompt-modal-title");
+    const textarea = document.getElementById("prompt-modal-text");
+    title.textContent = "AI 複盤提示詞預覽 — " + pick.symbol + " " + pick.name;
+    textarea.value = buildAiReviewPrompt(pick, currentReport);
+    modal.classList.remove("hidden");
+  }
+
+  function closePromptModal() {
+    document.getElementById("prompt-modal").classList.add("hidden");
+  }
+
   // ---------------------------------------------------------------------------
   // Render Report onto Dashboard
   // ---------------------------------------------------------------------------
@@ -124,46 +136,46 @@
       note: "未提供大盤溫度資訊"
     };
 
-    // Header meta
     const metaLine = document.getElementById("report-meta-line");
     const funnel = report.funnel_stats;
     const funnelTxt = funnel
-      ? " • 漏斗：" + funnel.scanned_count + " ➔ " + funnel.preliminary_count + " ➔ " + funnel.final_picks_count + " 檔"
+      ? " | 漏斗收斂 " + funnel.scanned_count + " -> " + funnel.preliminary_count + " -> " + funnel.final_picks_count + " 檔"
       : "";
     metaLine.textContent =
-      "資料來源：" + sourceLabel +
-      " • 產生時間：" + (meta.generated_at || "N/A") +
-      " • 版本 v" + (meta.version || "1.0.0") + funnelTxt;
+      "來源：" + sourceLabel +
+      " | 產出時間：" + (meta.generated_at || "N/A") +
+      " | v" + (meta.version || "1.0.0") + funnelTxt;
 
-    // Weather Banner
+    // Weather Strip
     const weatherEl = document.getElementById("weather-banner");
     const statusKey = weather.status || "NEUTRAL";
-    const statusIcon = statusKey === "BULL" ? "☀️" : (statusKey === "BEAR" ? "⛈️" : "⛅");
-    weatherEl.className = "weather-banner weather-" + statusKey;
+    const dotClass = statusKey === "BULL" ? "dot-up" : (statusKey === "BEAR" ? "dot-down" : "dot-warn");
+    const tagClass = statusKey === "BULL" ? "tag-long" : (statusKey === "BEAR" ? "tag-short" : "tag-warn");
+    weatherEl.className = "weather-strip weather-" + statusKey;
     weatherEl.innerHTML =
       '<div>' +
-        '<div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;">' +
-          '<span style="font-size:1.25rem;">' + statusIcon + '</span>' +
-          '<strong style="font-size:1.1rem;">大盤多空溫度計：' + escapeHtml(weather.label || statusKey) + '</strong>' +
-          '<span class="pill pill-accent">' + escapeHtml(statusKey) + '</span>' +
+        '<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">' +
+          '<span class="eyebrow">MARKET WEATHER</span>' +
+          '<span class="tag ' + tagClass + '"><span class="status-dot ' + dotClass + '"></span>' + escapeHtml(weather.label || statusKey) + '</span>' +
+          '<span class="tag mono">' + escapeHtml(statusKey) + '</span>' +
         '</div>' +
-        '<div style="color:var(--text-muted);font-size:0.9rem;margin-top:0.25rem;">' + escapeHtml(weather.note || "") + '</div>' +
+        '<div style="color:var(--text-secondary);font-size:0.84rem;margin-top:0.25rem;">' + escapeHtml(weather.note || "") + '</div>' +
       '</div>' +
       '<div style="text-align:right;">' +
-        '<div style="font-size:0.78rem;color:var(--text-muted);">動態允許總持股水位上限</div>' +
-        '<div style="font-size:1.55rem;font-weight:900;font-family:var(--font-mono);color:#fcd34d;">' +
+        '<div class="eyebrow">允許總持股水位上限</div>' +
+        '<div class="num" style="font-size:1.35rem;font-weight:700;">' +
           Math.round(Number(weather.allowed_exposure_pct || 0) * 100) + '%' +
         '</div>' +
       '</div>';
 
-    // Backtest summary pill if present
+    // Backtest Reference Pill
     const btWrap = document.getElementById("backtest-pill-wrap");
     if (report.backtest_summary) {
       const bt = report.backtest_summary;
       btWrap.innerHTML =
-        '<span class="pill pill-accent">歷史回測勝率 ' + (Number(bt.win_rate || 0) * 100).toFixed(1) +
-        '% • 賺賠比 ' + Number(bt.reward_risk_ratio || 0).toFixed(2) +
-        ' • MDD ' + (Number(bt.max_drawdown_pct || 0) * 100).toFixed(1) + '%</span>';
+        '<span class="tag num">歷史回測勝率 ' + (Number(bt.win_rate || 0) * 100).toFixed(1) +
+        '% | 賺賠比 ' + Number(bt.reward_risk_ratio || 0).toFixed(2) +
+        ' | MDD ' + (Number(bt.max_drawdown_pct || 0) * 100).toFixed(1) + '%</span>';
     } else {
       btWrap.innerHTML = "";
     }
@@ -176,25 +188,25 @@
     const s = pp.summary || {};
     const kpiEl = document.getElementById("portfolio-kpis");
     kpiEl.innerHTML =
-      '<div class="kpi-card">' +
-        '<div class="kpi-label">模擬帳戶總資產淨值</div>' +
-        '<div class="kpi-value">' + window.RadarApp.formatTwd(s.total_equity) + '</div>' +
+      '<div class="kpi-cell">' +
+        '<div class="kpi-label">總資產淨值 (TWD)</div>' +
+        '<div class="kpi-val num">' + window.RadarApp.formatTwd(s.total_equity) + '</div>' +
       '</div>' +
-      '<div class="kpi-card">' +
-        '<div class="kpi-label">可用現金餘額</div>' +
-        '<div class="kpi-value" style="color:#7dd3fc;">' + window.RadarApp.formatTwd(s.available_cash) + '</div>' +
+      '<div class="kpi-cell">' +
+        '<div class="kpi-label">可用現金餘額 (TWD)</div>' +
+        '<div class="kpi-val num">' + window.RadarApp.formatTwd(s.available_cash) + '</div>' +
       '</div>' +
-      '<div class="kpi-card">' +
+      '<div class="kpi-cell">' +
         '<div class="kpi-label">累計已實現損益</div>' +
-        '<div class="kpi-value ' + pnlClass(s.realized_pnl) + '">' + formatSignedTwd(s.realized_pnl) + '</div>' +
+        '<div class="kpi-val num ' + pnlClass(s.realized_pnl) + '">' + formatSignedTwd(s.realized_pnl) + '</div>' +
       '</div>' +
-      '<div class="kpi-card">' +
+      '<div class="kpi-cell">' +
         '<div class="kpi-label">帳面未實現損益</div>' +
-        '<div class="kpi-value ' + pnlClass(s.unrealized_pnl) + '">' + formatSignedTwd(s.unrealized_pnl) + '</div>' +
+        '<div class="kpi-val num ' + pnlClass(s.unrealized_pnl) + '">' + formatSignedTwd(s.unrealized_pnl) + '</div>' +
       '</div>' +
-      '<div class="kpi-card">' +
+      '<div class="kpi-cell">' +
         '<div class="kpi-label">模擬倉已平倉勝率</div>' +
-        '<div class="kpi-value">' + (Number(s.win_rate || 0) * 100).toFixed(1) + '%</div>' +
+        '<div class="kpi-val num">' + (Number(s.win_rate || 0) * 100).toFixed(1) + '%</div>' +
       '</div>';
 
     const expPct = Math.min(100, Math.max(0, Number(s.exposure_pct || 0) * 100));
@@ -215,23 +227,23 @@
     // 1. Open positions
     const openEl = document.getElementById("ledger-open");
     if (!openList.length) {
-      openEl.innerHTML = '<div style="padding:1rem;color:var(--text-muted);text-align:center;">目前空手無持有庫存。</div>';
+      openEl.innerHTML = '<div style="padding:1.25rem;color:var(--text-muted);text-align:center;">目前空手無持有庫存。</div>';
     } else {
       openEl.innerHTML =
         '<table><thead><tr>' +
-          '<th>標的 / 策略</th><th>進場日 / 股數</th><th>成本價 ➔ 現價</th><th>風控停損位</th><th>未實現損益</th><th>白話買進原因 (entry_reason)</th>' +
+          '<th>標的 / 策略</th><th>進場日 / 股數</th><th>成本 ➔ 現價</th><th>風控停損位</th><th>未實現損益</th><th>白話買進原因 (entry_reason)</th>' +
         '</tr></thead><tbody>' +
         openList.map(function (pos) {
           return '<tr>' +
-            '<td><strong>' + escapeHtml(pos.symbol) + ' ' + escapeHtml(pos.name) + '</strong><br/>' +
-              '<span class="pill pill-long" style="margin-top:0.25rem;">' + escapeHtml(pos.strategy_name) + '</span></td>' +
-            '<td style="font-family:var(--font-mono);white-space:nowrap;">' + escapeHtml(pos.entry_date) + '<br/>' +
-              Number(pos.shares || 0).toLocaleString() + ' 股</td>' +
-            '<td style="font-family:var(--font-mono);white-space:nowrap;">' + Number(pos.entry_price).toFixed(2) + ' ➔ <strong>' + Number(pos.current_price).toFixed(2) + '</strong></td>' +
-            '<td style="font-family:var(--font-mono);color:#fca5a5;">' + Number(pos.stop_loss_price || 0).toFixed(2) + '</td>' +
-            '<td class="' + pnlClass(pos.unrealized_pnl) + '" style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">' +
+            '<td style="white-space:nowrap;"><strong>' + escapeHtml(pos.symbol) + ' ' + escapeHtml(pos.name) + '</strong><br/>' +
+              '<span class="tag tag-long" style="margin-top:0.25rem;">' + escapeHtml(pos.strategy_name) + '</span></td>' +
+            '<td class="num" style="white-space:nowrap;">' + escapeHtml(pos.entry_date) + '<br/>' +
+              '<span style="color:var(--text-muted);">' + Number(pos.shares || 0).toLocaleString() + ' 股</span></td>' +
+            '<td class="num" style="white-space:nowrap;">' + Number(pos.entry_price).toFixed(2) + ' ➔ <strong>' + Number(pos.current_price).toFixed(2) + '</strong></td>' +
+            '<td class="num text-down" style="white-space:nowrap;">' + Number(pos.stop_loss_price || 0).toFixed(2) + '</td>' +
+            '<td class="num ' + pnlClass(pos.unrealized_pnl) + '" style="font-weight:700;white-space:nowrap;">' +
               formatSignedTwd(pos.unrealized_pnl) + '<br/>(' + window.RadarApp.formatPct(pos.unrealized_pnl_pct, true) + ')</td>' +
-            '<td><div class="reason-box">' + escapeHtml(pos.entry_reason) + '</div></td>' +
+            '<td><div class="audit-note">' + escapeHtml(pos.entry_reason) + '</div></td>' +
           '</tr>';
         }).join("") +
         '</tbody></table>';
@@ -240,21 +252,21 @@
     // 2. Closed trades
     const closedEl = document.getElementById("ledger-closed");
     if (!closedList.length) {
-      closedEl.innerHTML = '<div style="padding:1rem;color:var(--text-muted);text-align:center;">尚無歷史平倉紀錄。</div>';
+      closedEl.innerHTML = '<div style="padding:1.25rem;color:var(--text-muted);text-align:center;">尚無歷史平倉紀錄。</div>';
     } else {
       closedEl.innerHTML =
         '<table><thead><tr>' +
-          '<th>標的</th><th>進場 ➔ 平倉日</th><th>買進 ➔ 賣出價</th><th>扣除稅費淨損益</th><th>進場與平倉白話原因</th>' +
+          '<th>標的</th><th>進場 ➔ 平倉日</th><th>買進 ➔ 賣出價</th><th>淨損益 (含稅費)</th><th>進場與平倉白話原因</th>' +
         '</tr></thead><tbody>' +
         closedList.map(function (tr) {
           return '<tr>' +
-            '<td><strong>' + escapeHtml(tr.symbol) + ' ' + escapeHtml(tr.name) + '</strong></td>' +
-            '<td style="font-family:var(--font-mono);white-space:nowrap;">' + escapeHtml(tr.entry_date) + '<br/>➔ ' + escapeHtml(tr.exit_date) + '</td>' +
-            '<td style="font-family:var(--font-mono);white-space:nowrap;">' + Number(tr.entry_price).toFixed(2) + ' ➔ ' + Number(tr.exit_price).toFixed(2) + '</td>' +
-            '<td class="' + pnlClass(tr.net_pnl) + '" style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">' + formatSignedTwd(tr.net_pnl) + '</td>' +
+            '<td style="white-space:nowrap;"><strong>' + escapeHtml(tr.symbol) + ' ' + escapeHtml(tr.name) + '</strong></td>' +
+            '<td class="num" style="white-space:nowrap;">' + escapeHtml(tr.entry_date) + '<br/>➔ ' + escapeHtml(tr.exit_date) + '</td>' +
+            '<td class="num" style="white-space:nowrap;">' + Number(tr.entry_price).toFixed(2) + ' ➔ ' + Number(tr.exit_price).toFixed(2) + '</td>' +
+            '<td class="num ' + pnlClass(tr.net_pnl) + '" style="font-weight:700;white-space:nowrap;">' + formatSignedTwd(tr.net_pnl) + '</td>' +
             '<td>' +
-              '<div class="reason-box"><strong>進場：</strong>' + escapeHtml(tr.entry_reason) + '</div>' +
-              '<div class="reason-box exit"><strong>平倉：</strong>' + escapeHtml(tr.exit_reason) + '</div>' +
+              '<div class="audit-note"><strong>進場：</strong>' + escapeHtml(tr.entry_reason) + '</div>' +
+              '<div class="audit-note exit"><strong>平倉：</strong>' + escapeHtml(tr.exit_reason) + '</div>' +
             '</td>' +
           '</tr>';
         }).join("") +
@@ -264,7 +276,7 @@
     // 3. Skipped logs
     const skipEl = document.getElementById("ledger-skipped");
     if (!skipList.length) {
-      skipEl.innerHTML = '<div style="padding:1rem;color:var(--text-muted);text-align:center;">近期無跳過／取消委託紀錄。</div>';
+      skipEl.innerHTML = '<div style="padding:1.25rem;color:var(--text-muted);text-align:center;">近期無未買進／跳過紀錄。</div>';
     } else {
       skipEl.innerHTML =
         '<table><thead><tr>' +
@@ -272,10 +284,10 @@
         '</tr></thead><tbody>' +
         skipList.map(function (sk) {
           return '<tr>' +
-            '<td style="font-family:var(--font-mono);white-space:nowrap;">' + escapeHtml(sk.date) + '</td>' +
-            '<td><strong>' + escapeHtml(sk.symbol) + ' ' + escapeHtml(sk.name) + '</strong></td>' +
-            '<td><span class="pill">' + escapeHtml(sk.strategy_name) + '</span></td>' +
-            '<td><div class="reason-box skip">' + escapeHtml(sk.skip_reason) + '</div></td>' +
+            '<td class="num" style="white-space:nowrap;">' + escapeHtml(sk.date) + '</td>' +
+            '<td style="white-space:nowrap;"><strong>' + escapeHtml(sk.symbol) + ' ' + escapeHtml(sk.name) + '</strong></td>' +
+            '<td style="white-space:nowrap;"><span class="tag">' + escapeHtml(sk.strategy_name) + '</span></td>' +
+            '<td><div class="audit-note skip">' + escapeHtml(sk.skip_reason) + '</div></td>' +
           '</tr>';
         }).join("") +
         '</tbody></table>';
@@ -293,16 +305,26 @@
     });
 
     if (!filtered.length) {
-      grid.innerHTML = '<div class="card" style="grid-column:1/-1;text-align:center;color:var(--text-muted);">此篩選條件下無入選標的。</div>';
+      grid.innerHTML = '<div class="panel panel-pad" style="grid-column:1/-1;text-align:center;color:var(--text-muted);">目前篩選條件下無入選標的。</div>';
       return;
     }
+
+    const icons = window.RadarApp.icons;
 
     grid.innerHTML = filtered.map(function (pick, idx) {
       const isLong = pick.direction !== "SHORT";
       const chip = pick.chip_analysis || {};
       const chipStatus = chip.status || "CAUTION";
-      const chipClass = chipStatus === "HEALTHY" ? "pill-healthy" : (chipStatus === "DANGER" ? "pill-danger" : "pill-caution");
-      const chipEmoji = chipStatus === "HEALTHY" ? "🟢 籌碼健康" : (chipStatus === "DANGER" ? "🔴 隔日沖警戒" : "🟡 籌碼留意");
+      const chipTagCls = chipStatus === "HEALTHY" ? "tag-ok" : (chipStatus === "DANGER" ? "tag-danger" : "tag-warn");
+      const chipDotCls = chipStatus === "HEALTHY" ? "dot-ok" : (chipStatus === "DANGER" ? "dot-danger" : "dot-warn");
+      const chipLabel = chipStatus === "HEALTHY" ? "籌碼健康" : (chipStatus === "DANGER" ? "隔日沖警戒" : "籌碼留意");
+      const chipBarColor = chipStatus === "HEALTHY" ? "var(--ok)" : (chipStatus === "DANGER" ? "var(--danger)" : "var(--warn)");
+
+      const ndRatio = Number(chip.next_day_trader_ratio || 0) * 100;
+      const dtRatio = Number(chip.day_trade_ratio || 0) * 100;
+      // Scale next-day bar against 30% max so the 15% warning threshold sits cleanly at 50%
+      const ndBarWidth = Math.min(100, (ndRatio / 30) * 100);
+
       const refs = pick.reference_levels || {};
       const chg = Number(pick.change_percent || 0);
       const chgSign = chg > 0 ? "+" : "";
@@ -313,63 +335,74 @@
 
       return (
         '<article class="pick-card">' +
-          '<div class="pick-header">' +
+          '<div class="pick-top">' +
             '<div>' +
-              '<div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.3rem;">' +
-                '<span class="pill ' + (isLong ? "pill-long" : "pill-short") + '">' + (isLong ? "多方 LONG" : "空方 SHORT") + '</span>' +
-                '<span class="pill pill-accent">' + escapeHtml(pick.strategy_name) + '</span>' +
-                '<span class="pill">回測勝率 ' + (Number(pick.backtest_win_rate || 0) * 100).toFixed(0) + '%</span>' +
+              '<div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">' +
+                '<span class="tag ' + (isLong ? "tag-long" : "tag-short") + '">' + (isLong ? "多方 LONG" : "空方 SHORT") + '</span>' +
+                '<span class="tag tag-accent">' + escapeHtml(pick.strategy_name) + '</span>' +
+                '<span class="tag num">勝率 ' + (Number(pick.backtest_win_rate || 0) * 100).toFixed(0) + '%</span>' +
               '</div>' +
-              '<h3 class="pick-title">' + escapeHtml(pick.symbol) + ' ' + escapeHtml(pick.name) + '</h3>' +
+              '<h3 class="pick-symbol">' + escapeHtml(pick.symbol) + ' ' + escapeHtml(pick.name) + '</h3>' +
             '</div>' +
-            '<div class="pick-price">' +
-              '<div style="font-size:1.35rem;font-weight:900;">' + Number(pick.close_price).toFixed(2) + '</div>' +
-              '<div class="' + pnlClass(chg) + '" style="font-size:0.88rem;font-weight:700;">' + chgSign + chg.toFixed(2) + '%</div>' +
+            '<div style="text-align:right;">' +
+              '<div class="num" style="font-size:1.25rem;font-weight:700;">' + Number(pick.close_price).toFixed(2) + '</div>' +
+              '<div class="num ' + pnlClass(chg) + '" style="font-size:0.82rem;font-weight:600;">' + chgSign + chg.toFixed(2) + '%</div>' +
             '</div>' +
           '</div>' +
 
-          '<div>' +
-            '<div style="font-size:0.78rem;color:var(--text-muted);font-weight:700;margin-bottom:0.3rem;">白話入選理由</div>' +
-            '<ul class="pick-reasons">' + reasonsHtml + '</ul>' +
-          '</div>' +
-
-          '<div class="chip-bar">' +
+          '<div class="pick-body">' +
             '<div>' +
-              '<span class="pill ' + chipClass + '">' + chipEmoji + '</span> ' +
-              '<span style="color:var(--text-muted);margin-left:0.35rem;">隔日沖 <strong style="color:#fff;">' +
-                (Number(chip.next_day_trader_ratio || 0) * 100).toFixed(1) + '%</strong> ｜ 當沖 ' +
-                (Number(chip.day_trade_ratio || 0) * 100).toFixed(1) + '%</span>' +
+              '<div class="eyebrow" style="margin-bottom:0.3rem;">白話入選理由</div>' +
+              '<ul class="reason-list">' + reasonsHtml + '</ul>' +
             '</div>' +
-            '<div style="font-size:0.8rem;color:var(--text-muted);width:100%;margin-top:0.2rem;">' + escapeHtml(chip.note || "") + '</div>' +
+
+            '<div class="chip-box">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">' +
+                '<span class="tag ' + chipTagCls + '"><span class="status-dot ' + chipDotCls + '"></span>' + chipLabel + '</span>' +
+                '<span class="num" style="font-size:0.78rem;color:var(--text-secondary);">隔日沖 <strong>' + ndRatio.toFixed(1) + '%</strong> / 當沖 ' + dtRatio.toFixed(1) + '%</span>' +
+              '</div>' +
+              '<div class="chip-meter" title="紅線標示 15% 隔日沖警戒上限">' +
+                '<div class="chip-meter-fill" style="width:' + ndBarWidth.toFixed(1) + '%;background:' + chipBarColor + ';"></div>' +
+                '<div class="chip-meter-limit" style="left:50%;"></div>' +
+              '</div>' +
+              '<div style="font-size:0.77rem;color:var(--text-muted);">' + escapeHtml(chip.note || "") + '</div>' +
+            '</div>' +
+
+            '<div class="ref-ladder">' +
+              '<div class="ref-cell"><div class="k">突破／頸線參考</div><div class="v num">' + Number(refs.breakout_level || 0).toFixed(2) + '</div></div>' +
+              '<div class="ref-cell"><div class="k">MA20 均線支撐</div><div class="v num">' + Number(refs.support_ma20 || 0).toFixed(2) + '</div></div>' +
+              '<div class="ref-cell"><div class="k">ATR 風險參考線</div><div class="v num text-down">' + Number(refs.atr_risk_level || 0).toFixed(2) + '</div></div>' +
+            '</div>' +
           '</div>' +
 
-          '<div class="ref-levels">' +
-            '<div class="ref-item"><div class="k">關鍵突破/頸線</div><div class="v" style="color:#7dd3fc;">' + Number(refs.breakout_level || 0).toFixed(1) + '</div></div>' +
-            '<div class="ref-item"><div class="k">MA20 均線支撐</div><div class="v" style="color:#fcd34d;">' + Number(refs.support_ma20 || 0).toFixed(1) + '</div></div>' +
-            '<div class="ref-item"><div class="k">ATR 風險參考線</div><div class="v" style="color:#fca5a5;">' + Number(refs.atr_risk_level || 0).toFixed(1) + '</div></div>' +
-          '</div>' +
-
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-top:auto;padding-top:0.35rem;flex-wrap:wrap;">' +
-            '<span style="font-size:0.74rem;color:var(--text-dim);">※ 技術位階僅供客觀研究參考，非投資建議</span>' +
-            '<button class="btn btn-sm btn-ai btn-copy-ai" data-pick-idx="' + idx + '">📋 一鍵複製 AI 複盤提示詞</button>' +
+          '<div class="pick-footer">' +
+            '<span style="font-size:0.74rem;color:var(--text-muted);">客觀公式位階，僅供複盤研究</span>' +
+            '<div style="display:flex;gap:0.4rem;">' +
+              '<button type="button" class="btn btn-sm btn-preview-ai" data-pick-idx="' + idx + '">' + icons.eye + ' 預覽</button>' +
+              '<button type="button" class="btn btn-primary btn-sm btn-copy-ai" data-pick-idx="' + idx + '">' + icons.copy + ' 複製 AI 複盤提示詞</button>' +
+            '</div>' +
           '</div>' +
         '</article>'
       );
     }).join("");
 
-    // Bind copy buttons
     grid.querySelectorAll(".btn-copy-ai").forEach(function (btn) {
       btn.addEventListener("click", async function () {
-        const i = Number(btn.getAttribute("data-pick-idx"));
-        const pick = filtered[i];
+        const pick = filtered[Number(btn.getAttribute("data-pick-idx"))];
         if (!pick) return;
-        const prompt = buildAiReviewPrompt(pick, currentReport);
         try {
-          await copyToClipboard(prompt);
-          window.RadarApp.showToast("✅ 已複製「" + pick.symbol + " " + pick.name + "」AI 複盤提示詞！可直接貼至 ChatGPT / Gemini");
+          await copyToClipboard(buildAiReviewPrompt(pick, currentReport));
+          window.RadarApp.showToast("已複製「" + pick.symbol + " " + pick.name + "」AI 複盤提示詞，可直接貼至 ChatGPT / Gemini");
         } catch (err) {
-          window.RadarApp.showToast("⚠️ 剪貼簿複製失敗，請確認瀏覽器權限");
+          window.RadarApp.showToast("無法存取剪貼簿，請點「預覽」手動複製");
         }
+      });
+    });
+
+    grid.querySelectorAll(".btn-preview-ai").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const pick = filtered[Number(btn.getAttribute("data-pick-idx"))];
+        if (pick) openPromptModal(pick);
       });
     });
   }
@@ -384,7 +417,7 @@
       const data = await resp.json();
       renderReport(data, "內建虛構範例資料 (mock_data.json)");
     } catch (err) {
-      window.RadarApp.showToast("⚠️ 無法讀取 assets/mock_data.json：" + err.message);
+      window.RadarApp.showToast("無法讀取 assets/mock_data.json：" + err.message);
     }
   }
 
@@ -407,21 +440,21 @@
 
     for (let i = 0; i < attempts.length; i++) {
       const target = attempts[i];
-      statusEl.textContent = "正在嘗試連線 " + target.label + "...";
+      statusEl.textContent = "正在連線 " + target.label + "...";
       try {
         const resp = await fetch(target.url, { cache: "no-store" });
         if (!resp.ok) throw new Error("HTTP " + resp.status);
         const data = await resp.json();
         if (!data || !data.meta) throw new Error("JSON 格式不符合 daily_report 規範");
         renderReport(data, target.label);
-        statusEl.textContent = "✅ 已成功從「" + target.label + "」載入最新報告。";
-        window.RadarApp.showToast("☁️ 已載入 " + target.label);
+        statusEl.textContent = "已成功由「" + target.label + "」載入最新報告。";
+        window.RadarApp.showToast("已載入 " + target.label);
         return;
       } catch (err) {
-        statusEl.textContent = "⚠️ " + target.label + " 失敗 (" + err.message + ")，嘗試切換備援...";
+        statusEl.textContent = target.label + " 失敗 (" + err.message + ")，切換備援中...";
       }
     }
-    statusEl.textContent = "❌ 所有遠端資料源皆無法載入，請檢查 URL 與 CORS 設定。";
+    statusEl.textContent = "所有遠端資料源均無法連線，請確認 URL 與 CORS 設定。";
   }
 
   function handleUploadedFile(file) {
@@ -433,10 +466,10 @@
         if (!data.meta || !data.paper_portfolio) {
           throw new Error("缺少 meta 或 paper_portfolio 欄位");
         }
-        renderReport(data, "本機上傳檔案 (" + file.name + ")");
-        window.RadarApp.showToast("📂 已成功載入 " + file.name);
+        renderReport(data, "本機上傳 (" + file.name + ")");
+        window.RadarApp.showToast("已成功載入 " + file.name);
       } catch (err) {
-        window.RadarApp.showToast("❌ JSON 解析失敗：" + err.message);
+        window.RadarApp.showToast("JSON 解析失敗：" + err.message);
       }
     };
     reader.readAsText(file, "utf-8");
@@ -464,9 +497,24 @@
     const badge = document.getElementById("tauri-env-badge");
 
     if (invoke) {
-      badge.innerHTML = '<span class="pill pill-healthy">✅ 已偵測到 Tauri 桌面執行環境（本機 Python 橋接已解鎖）</span>';
-      // Auto-select Tauri tab and attempt loading local config + latest report
+      badge.innerHTML = '<span class="tag tag-ok"><span class="status-dot dot-ok"></span>偵測到 Tauri 桌面執行環境，正在檢查本機 Python...</span>';
       switchSourceTab("tauri");
+      try {
+        const envInfo = await invoke("check_python_env");
+        if (envInfo && envInfo.available) {
+          badge.innerHTML =
+            '<span class="tag tag-ok"><span class="status-dot dot-ok"></span>Tauri 本機橋接就緒 • ' +
+            escapeHtml(envInfo.label) + '</span>';
+          appendTauriLog("[Env] 偵測到執行環境：" + envInfo.label);
+        } else {
+          badge.innerHTML =
+            '<span class="tag tag-danger"><span class="status-dot dot-danger"></span>' +
+            escapeHtml((envInfo && envInfo.label) || "未偵測到可用本機 Python 環境") + '</span>';
+        }
+      } catch (e) {
+        badge.innerHTML = '<span class="tag tag-ok"><span class="status-dot dot-ok"></span>Tauri 桌面執行環境已就緒</span>';
+      }
+
       if (listen) {
         listen("python-progress", function (event) {
           const p = event.payload || {};
@@ -486,14 +534,13 @@
       try {
         const rawJson = await invoke("read_latest_report");
         if (rawJson) {
-          renderReport(JSON.parse(rawJson), "Tauri 本機 SQLite 匯出 (output/daily_report.json)");
+          renderReport(JSON.parse(rawJson), "Tauri 本機直連 (output/daily_report.json)");
         }
       } catch (e) {
-        // Fallback to mock data until first run
         loadMockData();
       }
     } else {
-      badge.innerHTML = '<span class="pill pill-caution">🌐 目前為一般瀏覽器模式（僅預覽控制台介面；執行本機 Python 與讀寫 config.yaml 請使用 Tauri 桌面版）</span>';
+      badge.innerHTML = '<span class="tag tag-warn"><span class="status-dot dot-warn"></span>一般瀏覽器預覽模式（執行本機 Python 與讀寫 config.yaml 請使用 Tauri 桌面版）</span>';
       loadMockData();
     }
 
@@ -501,17 +548,17 @@
       const inv = getTauriInvoke();
       const useDemo = document.getElementById("tauri-demo-flag").checked;
       if (!inv) {
-        window.RadarApp.showToast("ℹ️ 目前為純網頁瀏覽模式，請使用 Tauri 桌面版執行本機 Python 引擎");
-        appendTauriLog("[Preview] 在 Tauri 桌面版中將執行：python backend/main.py --mode " + mode + (useDemo ? " --demo" : "") + " --json-progress");
+        window.RadarApp.showToast("目前為瀏覽器模式，請於 Tauri 桌面版執行本機 Python");
+        appendTauriLog("[Preview] python backend/main.py --mode " + mode + (useDemo ? " --demo" : "") + " --json-progress");
         return;
       }
       setTauriProgress(5, "啟動本機 Python 引擎 (" + mode + ")...");
-      appendTauriLog(">> 開始執行 mode=" + mode + ", demo=" + useDemo);
+      appendTauriLog(">> mode=" + mode + ", demo=" + useDemo);
       try {
         const resultMsg = await inv("run_python_pipeline", { mode: mode, demo: useDemo });
         setTauriProgress(100, "執行完成");
         appendTauriLog("[Done] " + resultMsg);
-        window.RadarApp.showToast("✅ 本機 Python 任務執行完成");
+        window.RadarApp.showToast("本機 Python 任務執行完成");
         if (mode === "daily") {
           const rawJson = await inv("read_latest_report");
           renderReport(JSON.parse(rawJson), "Tauri 本機直連 (output/daily_report.json)");
@@ -519,7 +566,7 @@
       } catch (err) {
         setTauriProgress(0, "執行發生錯誤");
         appendTauriLog("[Error] " + err);
-        window.RadarApp.showToast("❌ 執行失敗：" + err);
+        window.RadarApp.showToast("執行失敗：" + err);
       }
     }
 
@@ -530,51 +577,47 @@
     document.getElementById("btn-tauri-load-local").addEventListener("click", async function () {
       const inv = getTauriInvoke();
       if (!inv) {
-        window.RadarApp.showToast("ℹ️ 請於 Tauri 桌面版使用本機直連，或在網頁版切換至「上傳本地 JSON」");
+        window.RadarApp.showToast("瀏覽器模式請改用「本地 JSON」分頁上傳檔案");
         return;
       }
       try {
         const rawJson = await inv("read_latest_report");
         renderReport(JSON.parse(rawJson), "Tauri 本機直連 (output/daily_report.json)");
-        window.RadarApp.showToast("📥 已重新讀取本地 daily_report.json");
+        window.RadarApp.showToast("已重新載入本地 daily_report.json");
       } catch (err) {
-        window.RadarApp.showToast("⚠️ 尚未找到本地報告，請先執行今日選股：" + err);
+        window.RadarApp.showToast("尚未找到本地報告：" + err);
       }
     });
 
     document.getElementById("btn-tauri-read-cfg").addEventListener("click", async function () {
       const inv = getTauriInvoke();
       if (!inv) {
-        window.RadarApp.showToast("ℹ️ 瀏覽器模式無法直接讀取硬碟，請使用 Tauri 桌面版");
+        window.RadarApp.showToast("請於 Tauri 桌面版讀取本機 config.yaml");
         return;
       }
       try {
         document.getElementById("tauri-config-editor").value = await inv("read_config_yaml");
-        window.RadarApp.showToast("📝 已載入本機 backend/config.yaml");
+        window.RadarApp.showToast("已載入 backend/config.yaml");
       } catch (err) {
-        window.RadarApp.showToast("❌ 讀取 config.yaml 失敗：" + err);
+        window.RadarApp.showToast("讀取失敗：" + err);
       }
     });
 
     document.getElementById("btn-tauri-save-cfg").addEventListener("click", async function () {
       const inv = getTauriInvoke();
       if (!inv) {
-        window.RadarApp.showToast("ℹ️ 瀏覽器模式無法寫入硬碟，請使用 Tauri 桌面版");
+        window.RadarApp.showToast("請於 Tauri 桌面版儲存 config.yaml");
         return;
       }
       try {
-        const content = document.getElementById("tauri-config-editor").value;
-        await inv("write_config_yaml", { content: content });
-        window.RadarApp.showToast("💾 已成功儲存 backend/config.yaml");
+        await inv("write_config_yaml", { content: document.getElementById("tauri-config-editor").value });
+        window.RadarApp.showToast("已儲存 backend/config.yaml");
       } catch (err) {
-        window.RadarApp.showToast("❌ 儲存 config.yaml 失敗：" + err);
+        window.RadarApp.showToast("儲存失敗：" + err);
       }
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // Tab Switching & Event Wiring
-  // ---------------------------------------------------------------------------
   function switchSourceTab(tabName) {
     document.querySelectorAll("[data-source-tab]").forEach(function (btn) {
       btn.classList.toggle("active", btn.getAttribute("data-source-tab") === tabName);
@@ -585,18 +628,15 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    // Restore saved R2/GAS URLs
     document.getElementById("input-r2-url").value = localStorage.getItem(STORAGE_R2_KEY) || "";
     document.getElementById("input-gas-url").value = localStorage.getItem(STORAGE_GAS_KEY) || "";
 
-    // Source tabs
     document.querySelectorAll("[data-source-tab]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         switchSourceTab(btn.getAttribute("data-source-tab"));
       });
     });
 
-    // Ledger tabs
     document.querySelectorAll("[data-ledger-tab]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         const target = btn.getAttribute("data-ledger-tab");
@@ -609,7 +649,6 @@
       });
     });
 
-    // Pick filters
     document.querySelectorAll("[data-pick-filter]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         activePickFilter = btn.getAttribute("data-pick-filter");
@@ -620,11 +659,26 @@
       });
     });
 
-    // Reload mock & remote fetch
     document.getElementById("btn-reload-mock").addEventListener("click", loadMockData);
     document.getElementById("btn-fetch-remote").addEventListener("click", loadRemoteWithFailover);
 
-    // Local file dropzone
+    // Modal wiring
+    document.getElementById("btn-close-modal").addEventListener("click", closePromptModal);
+    document.getElementById("btn-modal-cancel").addEventListener("click", closePromptModal);
+    document.getElementById("prompt-modal").addEventListener("click", function (e) {
+      if (e.target === this) closePromptModal();
+    });
+    document.getElementById("btn-modal-copy").addEventListener("click", async function () {
+      try {
+        await copyToClipboard(document.getElementById("prompt-modal-text").value);
+        window.RadarApp.showToast("已複製 AI 複盤提示詞至剪貼簿");
+        closePromptModal();
+      } catch (err) {
+        window.RadarApp.showToast("剪貼簿複製失敗");
+      }
+    });
+
+    // Dropzone wiring
     const dropzone = document.getElementById("json-dropzone");
     const fileInput = document.getElementById("json-file-input");
     dropzone.addEventListener("click", function () { fileInput.click(); });

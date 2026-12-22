@@ -34,6 +34,13 @@ logs/
 # Rust / Tauri
 src-tauri/target/
 src-tauri/gen/
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep
+
+# PyInstaller temp artifacts
+backend/build_sidecar_tmp/
+backend/dist_sidecar_tmp/
+*.spec
 
 # OS & Editors
 .DS_Store

@@ -9,143 +9,153 @@
 <body>
   <header class="navbar">
     <div class="nav-inner">
-      <a class="brand" href="index.html">
-        <span class="brand-mark">📡</span>
-        <span>TW-Stock-Radar</span>
-      </a>
-      <nav class="nav-links">
-        <a href="index.html">產品總覽與漏斗流程</a>
-        <a href="dashboard.html" class="active">看盤與模擬倉儀表板</a>
-        <a href="guide.html">部署與插件教學</a>
-      </nav>
+      <div class="nav-left">
+        <a class="brand" href="index.html">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          </span>
+          <span>TW-Stock-Radar</span>
+        </a>
+        <nav class="nav-links" aria-label="主導覽">
+          <a href="index.html">架構總覽</a>
+          <a href="dashboard.html" class="active">看盤與模擬倉</a>
+          <a href="guide.html">部署教學</a>
+        </nav>
+      </div>
+      <div class="nav-right">
+        <button type="button" class="theme-toggle" id="btn-theme-toggle" aria-label="切換深淺色主題">深色終端</button>
+      </div>
     </div>
   </header>
 
   <main class="container">
-    <!-- Data Source Switcher Bar -->
-    <section class="card" style="margin-bottom:1.25rem;">
-      <div class="data-bar" style="margin-bottom:0.85rem;">
+    <!-- Data Source & Local Control Panel -->
+    <section class="panel" style="margin-bottom:1.15rem;">
+      <div class="panel-header">
         <div>
-          <h1 class="section-title" style="margin:0;font-size:1.3rem;">📊 看盤、1,000 萬模擬倉與 JSON 測試儀表板</h1>
-          <div id="report-meta-line" style="font-size:0.83rem;color:var(--text-muted);margin-top:0.2rem;">
+          <h1 class="section-title">看盤與模擬倉儀表板</h1>
+          <div id="report-meta-line" class="section-sub" style="font-size:0.8rem;">
             正在載入內建虛構範例資料...
           </div>
         </div>
-        <div class="mode-tabs" role="tablist">
-          <button class="tab-btn active" data-source-tab="mock">🧪 內建範例資料</button>
-          <button class="tab-btn" data-source-tab="upload">📂 上傳本地 JSON</button>
-          <button class="tab-btn" data-source-tab="remote">☁️ R2 / GAS 雙源連線</button>
-          <button class="tab-btn" id="tauri-tab-btn" data-source-tab="tauri">🖥️ Tauri 本機控制台</button>
+        <div class="seg-group" role="tablist" aria-label="資料來源切換">
+          <button type="button" class="seg-btn active" data-source-tab="mock">範例資料</button>
+          <button type="button" class="seg-btn" data-source-tab="upload">本地 JSON</button>
+          <button type="button" class="seg-btn" data-source-tab="remote">R2 / GAS 連線</button>
+          <button type="button" class="seg-btn" id="tauri-tab-btn" data-source-tab="tauri">Tauri 控制台</button>
         </div>
       </div>
 
-      <!-- Panel: Mock -->
-      <div id="panel-source-mock" class="source-panel">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.6rem;font-size:0.86rem;color:var(--text-muted);">
-          <span>目前展示 <code>assets/mock_data.json</code>（虛構代號如 <code>9999 範例科技</code>），符合開源合規規範。</span>
-          <button class="btn btn-sm" id="btn-reload-mock">🔄 重新載入範例資料</button>
-        </div>
-      </div>
-
-      <!-- Panel: Upload Local JSON -->
-      <div id="panel-source-upload" class="source-panel hidden">
-        <div id="json-dropzone" class="dropzone">
-          <div style="font-weight:700;margin-bottom:0.25rem;">拖曳 <code>daily_report.json</code> 到此處，或點擊選擇本機檔案</div>
-          <div style="font-size:0.82rem;color:var(--text-muted);">檔案完全於瀏覽器本機解析，不會上傳至任何外部伺服器。</div>
-          <input type="file" id="json-file-input" accept=".json,application/json" class="hidden" />
-        </div>
-      </div>
-
-      <!-- Panel: Remote R2 + GAS Dual Fallback -->
-      <div id="panel-source-remote" class="source-panel hidden">
-        <div class="grid-2" style="gap:0.8rem;">
-          <div>
-            <label style="font-size:0.82rem;color:var(--text-muted);display:block;margin-bottom:0.25rem;">主資料源：Cloudflare R2 公開 JSON URL</label>
-            <input type="url" id="input-r2-url" placeholder="https://pub-xxx.r2.dev/tw-stock-radar/daily_report.json" />
-          </div>
-          <div>
-            <label style="font-size:0.82rem;color:var(--text-muted);display:block;margin-bottom:0.25rem;">備援資料源：Google Apps Script (GAS) Web App URL</label>
-            <input type="url" id="input-gas-url" placeholder="https://script.google.com/macros/s/xxxx/exec" />
+      <div class="panel-pad" style="padding-top:0.95rem;padding-bottom:0.95rem;">
+        <!-- Panel: Mock -->
+        <div id="panel-source-mock" class="source-panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.6rem;font-size:0.83rem;color:var(--text-muted);">
+            <span>目前載入 <code>assets/mock_data.json</code>（虛構代號如 <code>9999 範例科技</code>），符合開源合規規範。</span>
+            <button type="button" class="btn btn-sm" id="btn-reload-mock">重新載入範例</button>
           </div>
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.6rem;margin-top:0.75rem;">
-          <span id="remote-status" style="font-size:0.82rem;color:var(--text-muted);">自動容錯：主來源 R2 若連線失敗將自動切換至 GAS 備援讀取。</span>
-          <button class="btn btn-primary btn-sm" id="btn-fetch-remote">☁️ 連線載入最新報告</button>
-        </div>
-      </div>
 
-      <!-- Panel: Tauri Desktop Local Control Panel -->
-      <div id="panel-source-tauri" class="source-panel hidden">
-        <div id="tauri-env-badge" style="margin-bottom:0.85rem;font-size:0.84rem;color:var(--text-muted);"></div>
-        <div class="grid-2">
-          <div class="card" style="background:rgba(7,13,25,0.65);padding:1rem;">
-            <strong style="display:block;margin-bottom:0.6rem;">⚙️ 本機一鍵執行任務 (Python 引擎)</strong>
-            <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.84rem;margin-bottom:0.75rem;cursor:pointer;">
-              <input type="checkbox" id="tauri-demo-flag" checked />
-              <span>使用 <code>--demo</code> 零設定離線模式試跑（不連外網、不影響真實帳本）</span>
-            </label>
-            <div style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.85rem;">
-              <button class="btn btn-primary btn-sm" id="btn-tauri-daily">🚀 執行今日盤後選股與模擬倉更新</button>
-              <button class="btn btn-sm" id="btn-tauri-sync">🔄 更新歷史資料庫</button>
-              <button class="btn btn-sm" id="btn-tauri-backtest">📈 執行歷史回測</button>
-              <button class="btn btn-sm" id="btn-tauri-load-local">📥 讀取本機最新 JSON</button>
-            </div>
-            <div style="margin-bottom:0.45rem;display:flex;justify-content:space-between;font-size:0.8rem;">
-              <span id="tauri-progress-text">待命中</span>
-              <span id="tauri-progress-pct" style="font-family:var(--font-mono);">0%</span>
-            </div>
-            <div class="progress-track" style="margin-bottom:0.7rem;">
-              <div id="tauri-progress-fill" class="progress-fill" style="width:0%;"></div>
-            </div>
-            <div id="tauri-console-log" class="console-log">[Tauri Console] 就緒，等待指令...</div>
+        <!-- Panel: Local JSON Upload -->
+        <div id="panel-source-upload" class="source-panel hidden">
+          <div id="json-dropzone" class="dropzone">
+            <div style="font-weight:600;font-size:0.88rem;margin-bottom:0.2rem;">拖曳 <code>daily_report.json</code> 到此處，或點擊選取本機檔案</div>
+            <div style="font-size:0.79rem;color:var(--text-muted);">檔案完全於瀏覽器端記憶體解析，不會上傳至任何伺服器。</div>
+            <input type="file" id="json-file-input" accept=".json,application/json" class="hidden" />
           </div>
+        </div>
 
-          <div class="card" style="background:rgba(7,13,25,0.65);padding:1rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.55rem;">
-              <strong>📝 本機 config.yaml 參數設定</strong>
-              <div style="display:flex;gap:0.4rem;">
-                <button class="btn btn-sm" id="btn-tauri-read-cfg">讀取</button>
-                <button class="btn btn-primary btn-sm" id="btn-tauri-save-cfg">💾 儲存 config.yaml</button>
+        <!-- Panel: Remote R2 + GAS Dual Failover -->
+        <div id="panel-source-remote" class="source-panel hidden">
+          <div class="grid-2" style="gap:0.8rem;">
+            <div>
+              <label for="input-r2-url" style="font-size:0.78rem;color:var(--text-muted);display:block;margin-bottom:0.25rem;font-weight:600;">主來源：Cloudflare R2 JSON URL</label>
+              <input type="url" id="input-r2-url" placeholder="https://pub-xxx.r2.dev/tw-stock-radar/daily_report.json" />
+            </div>
+            <div>
+              <label for="input-gas-url" style="font-size:0.78rem;color:var(--text-muted);display:block;margin-bottom:0.25rem;font-weight:600;">備援來源：Google Apps Script (GAS) Web App URL</label>
+              <input type="url" id="input-gas-url" placeholder="https://script.google.com/macros/s/xxxx/exec" />
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.6rem;margin-top:0.75rem;">
+            <span id="remote-status" style="font-size:0.8rem;color:var(--text-muted);">主來源連線失敗時，將自動切換至 GAS 備援讀取。</span>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-fetch-remote">連線載入報告</button>
+          </div>
+        </div>
+
+        <!-- Panel: Tauri Local Control Panel -->
+        <div id="panel-source-tauri" class="source-panel hidden">
+          <div id="tauri-env-badge" style="margin-bottom:0.8rem;font-size:0.82rem;color:var(--text-muted);"></div>
+          <div class="grid-2">
+            <div style="border:1px solid var(--border);border-radius:6px;padding:0.95rem;background:var(--surface-subtle);">
+              <div class="eyebrow" style="margin-bottom:0.5rem;">LOCAL PIPELINE RUNNER</div>
+              <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.82rem;margin-bottom:0.7rem;cursor:pointer;color:var(--text-secondary);">
+                <input type="checkbox" id="tauri-demo-flag" checked />
+                <span>啟用 <code>--demo</code> 離線試跑模式（不連外網、不寫入正式帳本）</span>
+              </label>
+              <div style="display:flex;flex-wrap:wrap;gap:0.45rem;margin-bottom:0.8rem;">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-tauri-daily">執行今日盤後選股與模擬倉</button>
+                <button type="button" class="btn btn-sm" id="btn-tauri-sync">更新歷史資料庫</button>
+                <button type="button" class="btn btn-sm" id="btn-tauri-backtest">執行歷史回測</button>
+                <button type="button" class="btn btn-sm" id="btn-tauri-load-local">載入本地報告</button>
               </div>
+              <div style="margin-bottom:0.35rem;display:flex;justify-content:space-between;font-size:0.78rem;color:var(--text-muted);">
+                <span id="tauri-progress-text">待命中</span>
+                <span id="tauri-progress-pct" class="num">0%</span>
+              </div>
+              <div class="meter-track" style="margin-bottom:0.7rem;height:6px;">
+                <div id="tauri-progress-fill" class="meter-fill" style="width:0%;"></div>
+              </div>
+              <div id="tauri-console-log" class="console-log">[Tauri Console] 就緒，等待指令...</div>
             </div>
-            <textarea id="tauri-config-editor" class="code-editor" placeholder="在 Tauri 桌面環境點擊「讀取」即可直接編輯本機 backend/config.yaml（資金水位、策略開關、API Keys）..."></textarea>
+
+            <div style="border:1px solid var(--border);border-radius:6px;padding:0.95rem;background:var(--surface-subtle);">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.55rem;">
+                <span class="eyebrow">backend/config.yaml</span>
+                <div style="display:flex;gap:0.4rem;">
+                  <button type="button" class="btn btn-sm" id="btn-tauri-read-cfg">讀取</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-tauri-save-cfg">儲存設定</button>
+                </div>
+              </div>
+              <textarea id="tauri-config-editor" class="code-editor" placeholder="在 Tauri 桌面版點擊「讀取」即可直接編修本機 backend/config.yaml（模擬資金、水位比例、策略開關、API Keys）..."></textarea>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Market Weather Thermometer Banner -->
-    <section id="weather-banner" class="weather-banner weather-BULL"></section>
+    <!-- Market Weather Status Strip -->
+    <section id="weather-banner" class="weather-strip weather-BULL" aria-label="大盤多空溫度計"></section>
 
-    <!-- 10M TWD Paper Portfolio Section -->
-    <section class="card" style="margin-bottom:1.45rem;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+    <!-- 10M TWD Paper Portfolio Ledger -->
+    <section class="panel" style="margin-bottom:1.4rem;">
+      <div class="panel-header">
         <div>
-          <h2 class="section-title" style="margin:0;">💰 1,000 萬全自動資金水位模擬倉帳本</h2>
-          <p class="section-sub" style="margin:0.2rem 0 0;">純程式化盤後日線撮合，每筆買進、平倉與跳過皆強制記錄白話原因。</p>
+          <div class="eyebrow">AUTOMATED PAPER PORTFOLIO</div>
+          <h2 class="section-title">1,000 萬全自動資金水位模擬倉帳本</h2>
         </div>
         <div id="backtest-pill-wrap"></div>
       </div>
 
-      <div id="portfolio-kpis" class="kpi-grid"></div>
+      <!-- 5-Column Brokerage KPI Strip -->
+      <div id="portfolio-kpis" class="kpi-strip"></div>
 
-      <!-- Exposure Meter -->
-      <div style="background:rgba(7,13,25,0.55);border:1px solid var(--border);border-radius:11px;padding:0.9rem 1rem;margin-bottom:1.15rem;">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.85rem;margin-bottom:0.45rem;flex-wrap:wrap;gap:0.4rem;">
-          <span><strong>目前總持股水位</strong>：<span id="exposure-current-txt" style="font-family:var(--font-mono);font-weight:800;color:#7dd3fc;">0%</span></span>
-          <span style="color:var(--text-muted);">大盤環境允許上限（黃線）：<strong id="exposure-cap-txt" style="color:#fcd34d;font-family:var(--font-mono);">80%</strong></span>
+      <!-- Dynamic Exposure Meter -->
+      <div class="exposure-row">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;margin-bottom:0.45rem;flex-wrap:wrap;gap:0.4rem;">
+          <span>目前總持股水位 <strong id="exposure-current-txt" class="num" style="margin-left:0.3rem;">0.0%</strong></span>
+          <span style="color:var(--text-muted);">大盤溫度計允許水位上限（標記線）<strong id="exposure-cap-txt" class="num" style="margin-left:0.3rem;color:var(--warn);">80%</strong></span>
         </div>
-        <div class="progress-track">
-          <div id="exposure-bar-fill" class="progress-fill" style="width:0%;"></div>
-          <div id="exposure-cap-marker" class="progress-cap-marker" style="left:80%;"></div>
+        <div class="meter-track">
+          <div id="exposure-bar-fill" class="meter-fill" style="width:0%;"></div>
+          <div id="exposure-cap-marker" class="meter-cap" style="left:80%;"></div>
         </div>
       </div>
 
-      <!-- Ledger Sub-tabs -->
-      <div class="mode-tabs" style="margin-bottom:0.9rem;">
-        <button class="tab-btn active" data-ledger-tab="open">📌 目前持有庫存 (<span id="count-open">0</span>)</button>
-        <button class="tab-btn" data-ledger-tab="closed">✅ 歷史平倉紀錄 (<span id="count-closed">0</span>)</button>
-        <button class="tab-btn" data-ledger-tab="skipped">⏭️ 未買進／跳過紀錄 (<span id="count-skipped">0</span>)</button>
+      <!-- Ledger Underline Tabs -->
+      <div class="tab-strip" style="padding:0 1rem;" role="tablist">
+        <button type="button" class="tab-item active" data-ledger-tab="open">目前持有庫存 <span class="tag num" id="count-open">0</span></button>
+        <button type="button" class="tab-item" data-ledger-tab="closed">歷史平倉紀錄 <span class="tag num" id="count-closed">0</span></button>
+        <button type="button" class="tab-item" data-ledger-tab="skipped">未買進／跳過紀錄 <span class="tag num" id="count-skipped">0</span></button>
       </div>
 
       <div id="ledger-open" class="ledger-panel table-wrap"></div>
@@ -153,18 +163,19 @@
       <div id="ledger-skipped" class="ledger-panel table-wrap hidden"></div>
     </section>
 
-    <!-- Beginner-Friendly Picks & Zero-Key AI Prompt Section -->
+    <!-- Funnel Picks & Zero-API-Key AI Review -->
     <section>
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.8rem;margin-bottom:1rem;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:0.8rem;margin-bottom:0.9rem;">
         <div>
-          <h2 class="section-title" style="margin:0;">🎯 今日漏斗入選標的與籌碼體檢</h2>
-          <p class="section-sub" style="margin:0.2rem 0 0;">每檔附白話入選理由、隔日沖健康燈號、客觀技術位階與「免 API Key 一鍵複製 AI 複盤提示詞」。</p>
+          <div class="eyebrow">SCREENED CANDIDATES</div>
+          <h2 class="section-title">今日漏斗入選標的與籌碼體檢</h2>
+          <p class="section-sub">呈現白話入選理由、隔日沖分點佔比門檻（15% 警戒線）、客觀技術位階與免 Key AI 複盤提示詞。</p>
         </div>
-        <div class="mode-tabs" id="pick-filters">
-          <button class="tab-btn active" data-pick-filter="ALL">全部</button>
-          <button class="tab-btn" data-pick-filter="LONG">🔴 多方 LONG</button>
-          <button class="tab-btn" data-pick-filter="SHORT">🟢 空方 SHORT</button>
-          <button class="tab-btn" data-pick-filter="HEALTHY">🛡️ 僅看籌碼健康</button>
+        <div class="seg-group" id="pick-filters">
+          <button type="button" class="seg-btn active" data-pick-filter="ALL">全部</button>
+          <button type="button" class="seg-btn" data-pick-filter="LONG">多方 LONG</button>
+          <button type="button" class="seg-btn" data-pick-filter="SHORT">空方 SHORT</button>
+          <button type="button" class="seg-btn" data-pick-filter="HEALTHY">僅看籌碼健康</button>
         </div>
       </div>
 
@@ -172,13 +183,30 @@
     </section>
 
     <div class="disclaimer">
-      <strong>⚠️ 客觀技術位階與模擬倉免責聲明：</strong>
-      卡片上呈現之「突破頸線」、「20 日均線支撐」與「ATR 風險參考線」皆由歷史價量公式客觀計算產生，非進出場價格保證亦不構成任何投資建議。投資人應獨立判斷風險並自負盈虧。
+      <strong>客觀技術位階與模擬倉免責聲明：</strong>卡片所列「關鍵突破／頸線」、「20 日均線支撐」與「ATR 風險參考線」均由歷史價量公式客觀運算得出，非進出場價格保證，亦不構成任何投資建議。投資人應自行評估風險並自負盈虧。
     </div>
   </main>
 
+  <!-- AI Review Prompt Preview Modal -->
+  <div id="prompt-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="prompt-modal-title">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong id="prompt-modal-title" style="font-size:0.94rem;">AI 複盤提示詞預覽（免 API Key）</strong>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-close-modal">關閉</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0 0 0.6rem;font-size:0.8rem;color:var(--text-muted);">可直接複製貼至網頁版 ChatGPT / Gemini 進行盤後覆盤，亦可先微調文字內容。</p>
+        <textarea id="prompt-modal-text" class="code-editor" style="min-height:280px;"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-sm" id="btn-modal-cancel">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-modal-copy">複製提示詞至剪貼簿</button>
+      </div>
+    </div>
+  </div>
+
   <footer>
-    TW-Stock-Radar Dashboard • Supports Offline Mock, Local JSON Upload, Cloudflare R2 + GAS Failover, and Tauri Native Bridge
+    TW-Stock-Radar Dashboard • Offline Mock / Local JSON / R2 + GAS Failover / Tauri Native
   </footer>
 
   <script src="assets/app.js"></script>
