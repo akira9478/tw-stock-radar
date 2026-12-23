@@ -23,8 +23,10 @@ def build_daily_report(
     picks: List[StrategySignal],
     backtest_summary: Optional[Dict[str, Any]] = None,
     funnel_stats: Optional[Dict[str, Any]] = None,
+    water_level_panel: Optional[Dict[str, Any]] = None,
+    decision_queue: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Assemble JSON report adhering strictly to the Section 4 daily_report.json specification."""
+    """Assemble JSON report adhering strictly to daily_report.json specification (backward compatible)."""
     tz_taipei = dt.timezone(dt.timedelta(hours=8))
     generated_at = dt.datetime.now(tz=tz_taipei).isoformat(timespec="seconds")
 
@@ -42,6 +44,10 @@ def build_daily_report(
         report["backtest_summary"] = backtest_summary
     if funnel_stats is not None:
         report["funnel_stats"] = funnel_stats
+    if water_level_panel is not None:
+        report["water_level_panel"] = water_level_panel
+    if decision_queue is not None:
+        report["decision_queue"] = decision_queue
     return report
 
 

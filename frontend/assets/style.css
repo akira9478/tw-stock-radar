@@ -828,14 +828,82 @@ a:hover {
 
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(7, 1fr);
   border-bottom: 1px solid var(--border);
 }
 
-@media (max-width: 1020px) {
+@media (max-width: 1120px) {
+  .kpi-strip {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
   .kpi-strip {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+.kpi-sub {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  margin-top: 0.15rem;
+}
+
+/* Water-Level Panel & Decision Queue Summary */
+.wl-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+}
+
+@media (max-width: 780px) {
+  .wl-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wl-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.7rem 0.9rem;
+}
+
+.wl-table td, .wl-table th {
+  padding: 0.52rem 0.75rem;
+  font-size: 0.81rem;
+}
+
+.wl-layer {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
+.queue-footer {
+  padding: 0.65rem 1.1rem;
+  background: var(--surface-subtle);
+  border-top: 1px solid var(--border);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+.pos-row-clickable {
+  cursor: pointer;
+}
+
+.pos-reason-row td {
+  background: var(--surface-subtle);
+  padding: 0.55rem 1rem;
 }
 
 .kpi-cell {
@@ -949,56 +1017,206 @@ tbody tr:last-child td {
   border-left-color: var(--danger);
 }
 
-/* ---------- Stock Pick Cards ---------- */
-.picks-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 1rem;
-}
-
-@media (max-width: 920px) {
-  .picks-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.pick-card {
+/* ---------- Collapsible Single-Row Picks List ---------- */
+.picks-list {
+  display: flex;
+  flex-direction: column;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-sm);
-  display: flex;
-  flex-direction: column;
+  overflow: hidden;
 }
 
-.pick-top {
-  padding: 1rem 1.2rem 0.85rem;
+.pick-row {
   border-bottom: 1px solid var(--border);
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
+}
+
+.pick-row:last-child {
+  border-bottom: none;
+}
+
+.pick-summary {
+  display: grid;
+  grid-template-columns: 24px minmax(175px, 1.3fr) minmax(130px, 0.9fr) minmax(120px, 0.85fr) minmax(160px, 1.1fr) auto;
+  align-items: center;
   gap: 0.75rem;
+  padding: 0.82rem 1.1rem;
+  cursor: pointer;
+  transition: background 0.12s ease;
+  user-select: none;
 }
 
-.pick-symbol {
-  font-size: 1.08rem;
-  font-weight: 700;
-  margin: 0.35rem 0 0;
-  letter-spacing: -0.01em;
+.pick-summary:hover {
+  background: var(--surface-subtle);
 }
 
-.pick-body {
-  padding: 0.95rem 1.2rem;
+.pick-row.expanded .pick-summary {
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.pick-chevron {
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s ease;
+}
+
+.pick-row.expanded .pick-chevron {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+
+.pick-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  justify-content: flex-end;
+}
+
+@media (max-width: 960px) {
+  .pick-summary {
+    grid-template-columns: 22px 1fr auto;
+    row-gap: 0.4rem;
+  }
+  .pick-col-strat, .pick-col-chip {
+    grid-column: 2 / -1;
+  }
+  .pick-row-actions {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+  }
+}
+
+.pick-detail {
+  padding: 1rem 1.25rem 1.15rem;
+  background: var(--surface);
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 1.2rem;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .pick-detail {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kline-wrap {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  padding: 0.7rem 0.8rem 0.55rem;
+  position: relative;
+}
+
+.kline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.45rem;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.kline-legend {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.kline-canvas-box {
+  position: relative;
+  width: 100%;
+  height: 220px;
+}
+
+.kline-canvas-box canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+}
+
+.kline-tooltip {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  pointer-events: none;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 0.28rem 0.55rem;
+  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ---------- Poe Divination (擲筊) Widget ---------- */
+.poe-stage {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
-  flex: 1;
+  align-items: center;
+  padding: 1.1rem 0.5rem 0.7rem;
+  text-align: center;
 }
+
+.poe-blocks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.35rem;
+  height: 92px;
+  margin-bottom: 0.8rem;
+}
+
+.poe-block {
+  width: 72px;
+  height: 72px;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.poe-blocks.tossing .poe-block:first-child {
+  animation: poeFlipL 0.48s ease-in-out;
+}
+
+.poe-blocks.tossing .poe-block:last-child {
+  animation: poeFlipR 0.48s ease-in-out;
+}
+
+@keyframes poeFlipL {
+  0% { transform: translateY(0) rotate(0deg) scale(1); }
+  45% { transform: translateY(-28px) rotate(-145deg) scale(1.08); }
+  100% { transform: translateY(0) rotate(-360deg) scale(1); }
+}
+
+@keyframes poeFlipR {
+  0% { transform: translateY(0) rotate(0deg) scale(1); }
+  45% { transform: translateY(-24px) rotate(155deg) scale(1.08); }
+  100% { transform: translateY(0) rotate(360deg) scale(1); }
+}
+
+.poe-verdict {
+  font-size: 1.35rem;
+  font-weight: 800;
+  margin-bottom: 0.25rem;
+}
+
+.poe-verdict.sheng { color: var(--tw-up); }
+.poe-verdict.xiao { color: var(--warn); }
+.poe-verdict.yin { color: var(--text-muted); }
 
 .reason-list {
   margin: 0;
   padding-left: 1.05rem;
-  font-size: 0.84rem;
+  font-size: 0.83rem;
   color: var(--text-secondary);
 }
 
@@ -1007,7 +1225,7 @@ tbody tr:last-child td {
 }
 
 .chip-box {
-  padding: 0.7rem 0.85rem;
+  padding: 0.65rem 0.8rem;
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1043,7 +1261,7 @@ tbody tr:last-child td {
 }
 
 .ref-cell {
-  padding: 0.55rem 0.6rem;
+  padding: 0.5rem 0.55rem;
   text-align: center;
   border-right: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -1059,21 +1277,9 @@ tbody tr:last-child td {
 }
 
 .ref-cell .v {
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 700;
   margin-top: 0.1rem;
-}
-
-.pick-footer {
-  padding: 0.72rem 1.2rem;
-  border-top: 1px solid var(--border);
-  background: var(--surface-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-  flex-wrap: wrap;
-  border-radius: 0 0 var(--radius) var(--radius);
 }
 
 /* ---------- Forms, Dropzone & Console ---------- */

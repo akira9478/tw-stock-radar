@@ -177,6 +177,7 @@ class PaperPortfolioEngine:
                     symbol=sym,
                     name=str(order["name"]),
                     direction=str(order["direction"]),
+                    bucket=str(order.get("bucket", "momentum") or "momentum"),
                     strategy_id=str(order["strategy_id"]),
                     strategy_name=str(order["strategy_name"]),
                     signal_date=str(order["signal_date"]),
@@ -313,6 +314,7 @@ class PaperPortfolioEngine:
                     symbol=sig.symbol,
                     name=sig.name,
                     direction=sig.direction,
+                    bucket=getattr(sig, "bucket", "momentum") or "momentum",
                     strategy_id=sig.strategy_id,
                     strategy_name=sig.strategy_name,
                     signal_date=trade_date,
@@ -347,6 +349,7 @@ class PaperPortfolioEngine:
                         symbol=sig.symbol,
                         name=sig.name,
                         direction=sig.direction,
+                        bucket=getattr(sig, "bucket", "momentum") or "momentum",
                         action="BUY",
                         strategy_id=sig.strategy_id,
                         strategy_name=sig.strategy_name,
@@ -454,6 +457,7 @@ class PaperPortfolioEngine:
         stop_loss_price: float,
         take_profit_price: float,
         entry_reason: str,
+        bucket: str = "momentum",
     ) -> tuple[bool, float]:
         if entry_price <= 0:
             return False, 0.0
@@ -479,16 +483,17 @@ class PaperPortfolioEngine:
             conn.execute(
                 """
                 INSERT INTO paper_trades (
-                    symbol, name, direction, strategy_id, strategy_name, status,
+                    symbol, name, direction, bucket, strategy_id, strategy_name, status,
                     signal_date, entry_date, entry_price, shares, entry_fee,
                     stop_loss_price, take_profit_price, entry_reason
                 )
-                VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     symbol,
                     name,
                     direction,
+                    bucket,
                     strategy_id,
                     strategy_name,
                     signal_date,
@@ -553,21 +558,23 @@ class PaperPortfolioEngine:
         take_profit_price: float,
         reason: str,
         related_trade_id: Optional[int],
+        bucket: str = "momentum",
     ) -> None:
         with self.db.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO paper_pending_orders (
-                    symbol, name, direction, action, strategy_id, strategy_name,
+                    symbol, name, direction, bucket, action, strategy_id, strategy_name,
                     signal_date, target_allocation, stop_loss_price, take_profit_price,
                     reason, related_trade_id, status
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
                 """,
                 (
                     symbol,
                     name,
                     direction,
+                    bucket,
                     action,
                     strategy_id,
                     strategy_name,
@@ -604,10 +611,13 @@ class PaperPortfolioEngine:
         return row is not None
 
     def build_portfolio_snapshot(self, trade_date: str) -> Dict[str, Any]:
-        """Build JSON dictionary matching Section 4 `paper_portfolio` schema."""
+        """Build JSON dictionary matching `paper_portfolio` schema with defense-price & bucket metrics."""
         with self.db.connect() as conn:
             acct_row = conn.execute(
                 "SELECT * FROM paper_account ORDER BY trade_date DESC LIMIT 1"
+            ).fetchone()
+            peak_row = conn.execute(
+                "SELECT MAX(total_equity) AS peak_equity FROM paper_account"
             ).fetchone()
             open_rows = conn.execute(
                 "SELECT * FROM paper_trades WHERE status='OPEN' ORDER BY entry_date DESC"
@@ -623,30 +633,58 @@ class PaperPortfolioEngine:
         wins = sum(1 for r in closed_list if float(r["net_pnl"]) > 0)
         win_rate = round(wins / len(closed_list), 4) if closed_list else 0.0
 
+        total_equity_val = float(acct_row["total_equity"]) if acct_row else self.initial_capital
+        peak_equity_val = max(
+            total_equity_val,
+            float(peak_row["peak_equity"]) if (peak_row and peak_row["peak_equity"]) else self.initial_capital,
+        )
+        drawdown_pct = round((total_equity_val / peak_equity_val) - 1.0, 4) if peak_equity_val > 0 else 0.0
+
+        bucket_label_map = {"momentum": "動能", "dip": "低買", "short": "空方"}
+        bucket_counts: Dict[str, int] = {"momentum": 0, "dip": 0}
+        near_stop_count = 0
+
         open_positions: List[Dict[str, Any]] = []
         for r in open_rows:
-            bar = self.db.get_price_bar(str(r["symbol"]), trade_date)
-            cur_p = float(bar["close"]) if bar else float(r["entry_price"])
-            shares = int(r["shares"])
-            entry_p = float(r["entry_price"])
-            cost = entry_p * shares + float(r["entry_fee"])
+            r_dict = dict(r)
+            bar = self.db.get_price_bar(str(r_dict["symbol"]), trade_date)
+            cur_p = float(bar["close"]) if bar else float(r_dict["entry_price"])
+            shares = int(r_dict["shares"])
+            entry_p = float(r_dict["entry_price"])
+            cost = entry_p * shares + float(r_dict["entry_fee"])
             mv = cur_p * shares
             u_pnl = round(mv - cost, 2)
             u_pnl_pct = round(u_pnl / cost, 4) if cost > 0 else 0.0
+            stop_p = float(r_dict["stop_loss_price"])
+            dist_to_stop = round((cur_p - stop_p) / stop_p, 4) if stop_p > 0 else None
+            if dist_to_stop is not None and dist_to_stop <= 0.03:
+                near_stop_count += 1
+            eq_weight = round(mv / total_equity_val, 4) if total_equity_val > 0 else 0.0
+
+            b_code = str(r_dict.get("bucket") or "momentum")
+            if b_code == "momentum" and str(r_dict.get("strategy_id", "")) in ("pullback_ma", "trust_buy_safe"):
+                b_code = "dip"
+            bucket_counts[b_code] = bucket_counts.get(b_code, 0) + 1
+
             open_positions.append(
                 {
-                    "symbol": str(r["symbol"]),
-                    "name": str(r["name"]),
-                    "direction": str(r["direction"]),
-                    "strategy_name": str(r["strategy_name"]),
-                    "entry_date": str(r["entry_date"]),
+                    "symbol": str(r_dict["symbol"]),
+                    "name": str(r_dict["name"]),
+                    "direction": str(r_dict["direction"]),
+                    "bucket": b_code,
+                    "bucket_label": bucket_label_map.get(b_code, b_code),
+                    "strategy_name": str(r_dict["strategy_name"]),
+                    "entry_date": str(r_dict["entry_date"]),
                     "entry_price": round(entry_p, 2),
                     "current_price": round(cur_p, 2),
                     "shares": shares,
+                    "market_value": round(mv, 2),
+                    "equity_weight_pct": eq_weight,
                     "unrealized_pnl": u_pnl,
                     "unrealized_pnl_pct": u_pnl_pct,
-                    "stop_loss_price": round(float(r["stop_loss_price"]), 2),
-                    "entry_reason": str(r["entry_reason"]),
+                    "stop_loss_price": round(stop_p, 2),
+                    "dist_to_stop_pct": dist_to_stop,
+                    "entry_reason": str(r_dict["entry_reason"]),
                 }
             )
 
@@ -677,11 +715,20 @@ class PaperPortfolioEngine:
         ]
 
         if acct_row:
+            mv_val = float(acct_row["market_value"])
+            cash_val = float(acct_row["available_cash"])
+            leverage = round(mv_val / total_equity_val, 2) if total_equity_val > 0 else 0.0
             summary = {
                 "initial_capital": round(float(acct_row["initial_capital"]), 2),
-                "total_equity": round(float(acct_row["total_equity"]), 2),
-                "available_cash": round(float(acct_row["available_cash"]), 2),
+                "total_equity": round(total_equity_val, 2),
+                "available_cash": round(cash_val, 2),
+                "cash_pct": round(cash_val / total_equity_val, 4) if total_equity_val > 0 else 1.0,
+                "market_value": round(mv_val, 2),
                 "exposure_pct": round(float(acct_row["exposure_pct"]), 4),
+                "leverage": leverage,
+                "drawdown_pct": drawdown_pct,
+                "bucket_counts": bucket_counts,
+                "near_stop_count": near_stop_count,
                 "realized_pnl": round(float(acct_row["realized_pnl"]), 2),
                 "unrealized_pnl": round(float(acct_row["unrealized_pnl"]), 2),
                 "win_rate": win_rate,
@@ -691,7 +738,13 @@ class PaperPortfolioEngine:
                 "initial_capital": self.initial_capital,
                 "total_equity": self.initial_capital,
                 "available_cash": self.initial_capital,
+                "cash_pct": 1.0,
+                "market_value": 0.0,
                 "exposure_pct": 0.0,
+                "leverage": 0.0,
+                "drawdown_pct": 0.0,
+                "bucket_counts": bucket_counts,
+                "near_stop_count": 0,
                 "realized_pnl": 0.0,
                 "unrealized_pnl": 0.0,
                 "win_rate": 0.0,

@@ -48,24 +48,41 @@ class StrategySignal:
     score: float = 1.0
     backtest_win_rate: float = 0.55
     chip_analysis: Dict[str, Any] = field(default_factory=dict)
+    kline: List[List[Any]] = field(default_factory=list)  # [[date, open, high, low, close, volume], ...]
+    market: str = "TWSE"
+    bucket: str = "momentum"
+    bucket_label: str = "動能"
+    avg_turnover_5: float = 0.0
+    sort_key_display: str = ""
+    decision_status: str = "ACTIONABLE"  # "ACTIONABLE" | "BLOCKED" | "ALERT_ONLY"
+    decision_tags: List[str] = field(default_factory=list)
     skip_next_day_exclusion: bool = False  # True for strategies specifically monitoring next-day traps
 
     def to_pick_dict(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "symbol": self.symbol,
             "name": self.name,
+            "market": self.market,
             "direction": self.direction,
+            "bucket": self.bucket,
+            "bucket_label": self.bucket_label,
             "strategy_id": self.strategy_id,
             "strategy_name": self.strategy_name,
             "backtest_win_rate": round(self.backtest_win_rate, 4),
             "close_price": round(self.close_price, 2),
             "change_percent": round(self.change_percent, 2),
+            "sort_key_display": self.sort_key_display,
+            "decision_status": self.decision_status,
+            "decision_tags": self.decision_tags,
             "reasons": self.reasons,
             "chip_analysis": self.chip_analysis,
             "reference_levels": {
                 k: round(float(v), 2) for k, v in self.reference_levels.items()
             },
         }
+        if self.kline:
+            payload["kline"] = self.kline
+        return payload
 
 
 def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:

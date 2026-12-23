@@ -19,6 +19,7 @@ from backtest.engine import PortfolioBacktester
 from collectors.demo_data import seed_demo_database
 from collectors.history_collector import HistoryCollector
 from collectors.http_client import RateLimitedHttpClient
+from collectors.macro_collector import MacroCollector, seed_demo_macro_series
 from collectors.market_collector import MarketCollector
 from config_loader import load_config
 from database import RadarDatabase
@@ -26,7 +27,9 @@ from exporters.base import build_daily_report, export_all
 from plugins.notifier import HeadlessChartNotifier
 from portfolio.paper_engine import PaperPortfolioEngine
 from strategies.base import analyze_market_weather
+from strategies.decision_queue import evaluate_decision_queue
 from strategies.registry import StrategyRunner
+from strategies.water_level import build_water_level_panel
 
 
 def _ensure_utf8_stdio() -> None:
@@ -117,6 +120,14 @@ def run_sync_history(
     start_date = (dt.date.today() - dt.timedelta(days=use_years * 365)).isoformat()
     taiex_written = history.sync_taiex_history(start_date=start_date)
 
+    # Also sync international macro series (~2-4 seconds batch) for the Water-Level Panel
+    try:
+        MacroCollector(db=db, http=http, progress_cb=progress_cb).sync_macro_series(
+            years=max(2, min(5, use_years))
+        )
+    except Exception as exc:
+        logging.warning("Macro series sync skipped during history sync: %s", exc)
+
     # Prioritize liquid stocks (at least 35% of global min_avg_turnover_twd, sorted by turnover desc)
     min_turn_cfg = float(cfg.get("global_filters", {}).get("min_avg_turnover_twd", 50_000_000))
     sync_min_turnover = max(15_000_000.0, min_turn_cfg * 0.35)
@@ -203,20 +214,26 @@ def run_daily_pipeline(
             progress_cb("init", 10, "啟動零設定 --demo 模式：建立虛構台股測試資料庫...")
         db.clear_paper_ledger()
         latest_date = seed_demo_database(db, trading_days=120)
+        seed_demo_macro_series(db, db.get_trade_dates())
     else:
         if not skip_network:
             http = _build_http_client(cfg)
             market = MarketCollector(db=db, http=http, progress_cb=progress_cb)
             market.sync_daily_market()
+            try:
+                MacroCollector(db=db, http=http, progress_cb=progress_cb).sync_macro_series(years=3)
+            except Exception as exc:
+                logging.warning("Macro series sync failed (non-fatal): %s", exc)
         latest_date = db.get_latest_trade_date()
         if not latest_date:
             raise RuntimeError("SQLite 尚無市場資料，請先執行歷史同步或使用 --demo 測試。")
 
-    # 2. Evaluate Market Weather Thermometer
+    # 2. Evaluate Market Weather Thermometer & Water-Level Panel
     if progress_cb:
-        progress_cb("weather", 30, "判讀台灣加權指數大盤多空溫度計 (MA20 / MA60)...")
-    taiex_df = db.get_market_index_df("TAIEX", limit=120)
+        progress_cb("weather", 30, "判讀台灣加權指數大盤環境與總經水位面板...")
+    taiex_df = db.get_market_index_df("TAIEX", limit=600)
     weather = analyze_market_weather(taiex_df, cfg.get("market_weather", {}))
+    water_level_panel = build_water_level_panel(db=db, trade_date=latest_date, taiex_df=taiex_df)
 
     # 3. Quick backtest win-rate reference
     if progress_cb:
@@ -250,10 +267,20 @@ def run_daily_pipeline(
     )
 
     if progress_cb:
-        progress_cb("portfolio", 85, "更新 1,000 萬全自動資金水位模擬倉帳本與白話原因紀錄...")
+        progress_cb("portfolio", 85, "執行雙軌決策佇列並更新 1,000 萬模擬倉帳本...")
+    pre_snap = portfolio_engine.build_portfolio_snapshot(latest_date)
+    held_syms = {str(p["symbol"]) for p in pre_snap.get("open_positions", [])}
+    cur_exp = float(pre_snap.get("summary", {}).get("exposure_pct", 0.0))
+    actionable_signals, decision_queue = evaluate_decision_queue(
+        signals=today_res["picks"],
+        weather=weather,
+        held_symbols=held_syms,
+        current_exposure_pct=cur_exp,
+        cfg=cfg,
+    )
     portfolio_snapshot = portfolio_engine.process_day(
         trade_date=latest_date,
-        signals=today_res["picks"],
+        signals=actionable_signals,
         weather=weather,
     )
 
@@ -265,7 +292,7 @@ def run_daily_pipeline(
     if coverage["ready_symbols_count"] == 0:
         history_notice = (
             f"已成功抓取 {today_res['scanned_count']} 檔最新盤後價量，但本地 SQLite 僅有 {coverage['trade_dates_count']} 天資料"
-            "（技術指標與均線至少需要 25 日歷史 K 線）。請先取消勾選 Demo 並點擊「更新歷史資料庫」補齊近 2 年 K 線，再重新執行選股。"
+            "（技術指標與均線至少需要 25 日歷史 K 線）。請先取消勾選測試模式並點擊「更新歷史資料庫」補齊近 2 年 K 線，再重新執行選股。"
         )
     report = build_daily_report(
         version=str(cfg.get("app", {}).get("version", "1.0.0")),
@@ -288,6 +315,8 @@ def run_daily_pipeline(
             "history_coverage": coverage,
             "notice": history_notice,
         },
+        water_level_panel=water_level_panel,
+        decision_queue=decision_queue,
     )
 
     export_results = export_all(report=report, cfg=cfg, output_dir=out_dir)

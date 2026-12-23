@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>看盤與模擬倉儀表板｜TW-Stock-Radar</title>
+  <title>看盤與模擬倉｜TW-Stock-Radar</title>
   <link rel="stylesheet" href="assets/style.css" />
 </head>
 <body>
@@ -17,9 +17,9 @@
           <span>TW-Stock-Radar</span>
         </a>
         <nav class="nav-links" aria-label="主導覽">
-          <a href="index.html">架構總覽</a>
+          <a href="index.html">總覽</a>
           <a href="dashboard.html" class="active">看盤與模擬倉</a>
-          <a href="guide.html">部署教學</a>
+          <a href="guide.html">使用說明</a>
         </nav>
       </div>
       <div class="nav-right">
@@ -29,110 +29,104 @@
   </header>
 
   <main class="container">
-    <!-- Data Source & Local Control Panel -->
-    <section class="panel" style="margin-bottom:1.15rem;">
+    <!-- Data Source & Local Runner -->
+    <section class="panel" style="margin-bottom:1.1rem;">
       <div class="panel-header">
         <div>
-          <h1 class="section-title">看盤與模擬倉儀表板</h1>
-          <div id="report-meta-line" class="section-sub" style="font-size:0.8rem;">
-            正在載入內建虛構範例資料...
-          </div>
+          <h1 class="section-title">看盤與模擬倉</h1>
+          <div id="report-meta-line" class="section-sub" style="font-size:0.79rem;">載入中...</div>
         </div>
-        <div class="seg-group" role="tablist" aria-label="資料來源切換">
-          <button type="button" class="seg-btn active" data-source-tab="mock">範例資料</button>
-          <button type="button" class="seg-btn" data-source-tab="upload">本地 JSON</button>
-          <button type="button" class="seg-btn" data-source-tab="remote">R2 / GAS 連線</button>
-          <button type="button" class="seg-btn" id="tauri-tab-btn" data-source-tab="tauri">Tauri 控制台</button>
+        <div class="seg-group" role="tablist" aria-label="資料來源">
+          <button type="button" class="seg-btn active" data-source-tab="mock">範例</button>
+          <button type="button" class="seg-btn" data-source-tab="upload">本機檔案</button>
+          <button type="button" class="seg-btn" data-source-tab="remote">遠端網址</button>
+          <button type="button" class="seg-btn" id="tauri-tab-btn" data-source-tab="tauri">本機執行與設定</button>
         </div>
       </div>
 
-      <div class="panel-pad" style="padding-top:0.95rem;padding-bottom:0.95rem;">
+      <div class="panel-pad" style="padding-top:0.85rem;padding-bottom:0.85rem;">
         <!-- Panel: Mock -->
         <div id="panel-source-mock" class="source-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.6rem;font-size:0.83rem;color:var(--text-muted);">
-            <span>目前載入 <code>assets/mock_data.json</code>（虛構代號如 <code>9999 範例科技</code>），符合開源合規規範。</span>
-            <button type="button" class="btn btn-sm" id="btn-reload-mock">重新載入範例</button>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.6rem;font-size:0.82rem;color:var(--text-muted);">
+            <span>目前為內建範例資料（虛構代號）。</span>
+            <button type="button" class="btn btn-sm" id="btn-reload-mock">重新載入</button>
           </div>
         </div>
 
         <!-- Panel: Local JSON Upload -->
         <div id="panel-source-upload" class="source-panel hidden">
           <div id="json-dropzone" class="dropzone">
-            <div style="font-weight:600;font-size:0.88rem;margin-bottom:0.2rem;">拖曳 <code>daily_report.json</code> 到此處，或點擊選取本機檔案</div>
-            <div style="font-size:0.79rem;color:var(--text-muted);">檔案完全於瀏覽器端記憶體解析，不會上傳至任何伺服器。</div>
+            <div style="font-weight:600;font-size:0.86rem;">拖曳 <code>daily_report.json</code> 到此處，或點擊選取檔案</div>
             <input type="file" id="json-file-input" accept=".json,application/json" class="hidden" />
           </div>
         </div>
 
-        <!-- Panel: Remote R2 + GAS Dual Failover -->
+        <!-- Panel: Remote URL -->
         <div id="panel-source-remote" class="source-panel hidden">
-          <div class="grid-2" style="gap:0.8rem;">
+          <div class="grid-2" style="gap:0.75rem;">
             <div>
-              <label for="input-r2-url" style="font-size:0.78rem;color:var(--text-muted);display:block;margin-bottom:0.25rem;font-weight:600;">主來源：Cloudflare R2 JSON URL</label>
-              <input type="url" id="input-r2-url" placeholder="https://pub-xxx.r2.dev/tw-stock-radar/daily_report.json" />
+              <label for="input-r2-url" style="font-size:0.76rem;color:var(--text-muted);display:block;margin-bottom:0.2rem;font-weight:600;">主要網址（Cloudflare R2）</label>
+              <input type="url" id="input-r2-url" placeholder="https://.../daily_report.json" />
             </div>
             <div>
-              <label for="input-gas-url" style="font-size:0.78rem;color:var(--text-muted);display:block;margin-bottom:0.25rem;font-weight:600;">備援來源：Google Apps Script (GAS) Web App URL</label>
-              <input type="url" id="input-gas-url" placeholder="https://script.google.com/macros/s/xxxx/exec" />
+              <label for="input-gas-url" style="font-size:0.76rem;color:var(--text-muted);display:block;margin-bottom:0.2rem;font-weight:600;">備援網址（Google Apps Script）</label>
+              <input type="url" id="input-gas-url" placeholder="https://script.google.com/macros/s/.../exec" />
             </div>
           </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.6rem;margin-top:0.75rem;">
-            <span id="remote-status" style="font-size:0.8rem;color:var(--text-muted);">主來源連線失敗時，將自動切換至 GAS 備援讀取。</span>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-fetch-remote">連線載入報告</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.6rem;margin-top:0.65rem;">
+            <span id="remote-status" style="font-size:0.79rem;color:var(--text-muted);">主網址失敗時會自動切換備援。</span>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-fetch-remote">連線載入</button>
           </div>
         </div>
 
-        <!-- Panel: Tauri Local Control Panel -->
+        <!-- Panel: Desktop Local Runner & Settings -->
         <div id="panel-source-tauri" class="source-panel hidden">
-          <div id="tauri-env-badge" style="margin-bottom:0.8rem;font-size:0.82rem;color:var(--text-muted);"></div>
+          <div id="tauri-env-badge" style="margin-bottom:0.7rem;font-size:0.8rem;color:var(--text-muted);"></div>
           <div class="grid-2">
-            <div style="border:1px solid var(--border);border-radius:6px;padding:0.95rem;background:var(--surface-subtle);">
-              <div class="eyebrow" style="margin-bottom:0.5rem;">LOCAL PIPELINE RUNNER</div>
-              <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.82rem;margin-bottom:0.7rem;cursor:pointer;color:var(--text-secondary);">
+            <div style="border:1px solid var(--border);border-radius:6px;padding:0.9rem;background:var(--surface-subtle);">
+              <div style="font-size:0.8rem;font-weight:700;margin-bottom:0.5rem;">執行任務</div>
+              <label class="cfg-check" style="margin-bottom:0.65rem;">
                 <input type="checkbox" id="tauri-demo-flag" checked />
-                <span>啟用 <code>--demo</code> 離線試跑模式（不連外網、不寫入正式帳本）</span>
+                <span>使用測試模式（離線範例，不影響真實帳本）</span>
               </label>
-              <div style="display:flex;flex-wrap:wrap;gap:0.45rem;margin-bottom:0.8rem;">
-                <button type="button" class="btn btn-primary btn-sm" id="btn-tauri-daily">執行今日盤後選股與模擬倉</button>
+              <div style="display:flex;flex-wrap:wrap;gap:0.45rem;margin-bottom:0.75rem;">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-tauri-daily">執行今日選股與模擬倉</button>
                 <button type="button" class="btn btn-sm" id="btn-tauri-sync">更新歷史資料庫</button>
                 <button type="button" class="btn btn-sm" id="btn-tauri-backtest">執行歷史回測</button>
-                <button type="button" class="btn btn-sm" id="btn-tauri-load-local">載入本地報告</button>
+                <button type="button" class="btn btn-sm" id="btn-tauri-load-local">載入最新報告</button>
               </div>
-              <div style="margin-bottom:0.35rem;display:flex;justify-content:space-between;font-size:0.78rem;color:var(--text-muted);">
+              <div style="margin-bottom:0.35rem;display:flex;justify-content:space-between;font-size:0.77rem;color:var(--text-muted);">
                 <span id="tauri-progress-text">待命中</span>
                 <span id="tauri-progress-pct" class="num">0%</span>
               </div>
-              <div class="meter-track" style="margin-bottom:0.7rem;height:6px;">
+              <div class="meter-track" style="margin-bottom:0.65rem;height:6px;">
                 <div id="tauri-progress-fill" class="meter-fill" style="width:0%;"></div>
               </div>
-              <div id="tauri-console-log" class="console-log">[Tauri Console] 就緒，等待指令...</div>
+              <div id="tauri-console-log" class="console-log">就緒</div>
 
-              <!-- Windows Weekday Auto-Scheduler -->
-              <div style="margin-top:0.8rem;padding-top:0.75rem;border-top:1px solid var(--border);">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.45rem;">
-                  <span class="eyebrow">WINDOWS WEEKDAY SCHEDULER</span>
-                  <span id="tauri-sched-status" class="tag">尚未設定排程</span>
+              <!-- Windows Auto-Scheduler -->
+              <div style="margin-top:0.75rem;padding-top:0.7rem;border-top:1px solid var(--border);">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.4rem;">
+                  <span style="font-size:0.78rem;font-weight:700;">每日自動排程（週一至週五）</span>
+                  <span id="tauri-sched-status" class="tag">未設定</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
-                  <label for="tauri-sched-time" style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">週一至週五執行時間</label>
-                  <input type="time" id="tauri-sched-time" value="16:35" style="width:110px;padding:0.32rem 0.5rem;font-size:0.8rem;" />
-                  <button type="button" class="btn btn-primary btn-sm" id="btn-tauri-sched-set">啟用自動排程</button>
-                  <button type="button" class="btn btn-sm" id="btn-tauri-sched-remove">移除排程</button>
+                  <input type="time" id="tauri-sched-time" value="16:35" style="width:110px;padding:0.3rem 0.5rem;font-size:0.8rem;" />
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-tauri-sched-set">啟用</button>
+                  <button type="button" class="btn btn-sm" id="btn-tauri-sched-remove">移除</button>
                 </div>
-                <div id="tauri-sched-detail" style="font-size:0.74rem;color:var(--text-muted);margin-top:0.35rem;">
-                  使用 Windows 內建工作排程器於背景靜默執行（不跳黑框，免系統管理員權限）。
-                </div>
+                <div id="tauri-sched-detail" style="font-size:0.74rem;color:var(--text-muted);margin-top:0.3rem;"></div>
               </div>
             </div>
 
-            <div style="border:1px solid var(--border);border-radius:6px;padding:0.95rem;background:var(--surface-subtle);">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.7rem;">
-                <div class="seg-group" role="tablist" aria-label="設定檢視模式">
-                  <button type="button" class="seg-btn active" data-cfg-tab="form">表單設定</button>
-                  <button type="button" class="seg-btn" data-cfg-tab="yaml">YAML 原碼</button>
+            <div style="border:1px solid var(--border);border-radius:6px;padding:0.9rem;background:var(--surface-subtle);">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.65rem;">
+                <div class="seg-group" role="tablist" aria-label="設定檢視">
+                  <button type="button" class="seg-btn active" data-cfg-tab="form">參數設定</button>
+                  <button type="button" class="seg-btn" data-cfg-tab="yaml">進階原碼</button>
                 </div>
                 <div style="display:flex;gap:0.4rem;">
-                  <button type="button" class="btn btn-sm" id="btn-tauri-read-cfg">重新讀取</button>
+                  <button type="button" class="btn btn-sm" id="btn-tauri-read-cfg">重讀</button>
                   <button type="button" class="btn btn-primary btn-sm" id="btn-tauri-save-cfg">儲存設定</button>
                 </div>
               </div>
@@ -140,59 +134,56 @@
               <!-- Graphical Form View -->
               <div id="cfg-view-form">
                 <div class="cfg-section">
-                  <div class="cfg-section-title">
-                    <span>資料源、API Key 與券商分點標示</span>
-                    <span class="tag">選完標的後做籌碼標示</span>
-                  </div>
+                  <div class="cfg-section-title"><span>資料來源與 API Key</span></div>
                   <div class="cfg-grid-2">
                     <div class="cfg-field">
-                      <label for="cfg-finmind-token">FinMind API Token（選填）</label>
-                      <input type="text" id="cfg-finmind-token" placeholder="留空使用免 Key 模式；填贊助 Token 可抓真實分點" autocomplete="off" />
+                      <label for="cfg-finmind-token">FinMind Token（選填）</label>
+                      <input type="text" id="cfg-finmind-token" placeholder="選填" autocomplete="off" />
                     </div>
                     <div class="cfg-field">
-                      <label for="cfg-branch-provider">券商分點與籌碼標示來源</label>
+                      <label for="cfg-branch-provider">籌碼與分點來源</label>
                       <select id="cfg-branch-provider">
-                        <option value="exchange_real">交易所真實三大法人＋當沖（免 Key，不造假）</option>
-                        <option value="finmind">FinMind 真實券商分點（需贊助 Token）</option>
-                        <option value="custom">自訂分點 API URL</option>
-                        <option value="mock">模擬分點（僅離線測試）</option>
+                        <option value="exchange_real">三大法人與當沖（預設）</option>
+                        <option value="finmind">FinMind 券商分點</option>
+                        <option value="custom">自訂分點網址</option>
+                        <option value="mock">測試資料</option>
                       </select>
                     </div>
                   </div>
-                  <div class="cfg-grid-2" style="margin-top:0.55rem;">
+                  <div class="cfg-grid-2" style="margin-top:0.5rem;">
                     <div class="cfg-field" id="cfg-custom-endpoint-wrap">
-                      <label for="cfg-branch-endpoint">自訂分點 Endpoint URL（選 custom 時使用）</label>
+                      <label for="cfg-branch-endpoint">自訂分點網址</label>
                       <input type="url" id="cfg-branch-endpoint" placeholder="http://127.0.0.1:8787/branch" />
                     </div>
                     <div class="cfg-field">
-                      <label for="cfg-history-years">歷史 K 線補齊／回測年數</label>
+                      <label for="cfg-history-years">歷史資料年數</label>
                       <select id="cfg-history-years">
-                        <option value="1">1 年（快速）</option>
-                        <option value="2" selected>2 年（預設推薦）</option>
+                        <option value="1">1 年</option>
+                        <option value="2" selected>2 年（預設）</option>
                         <option value="3">3 年</option>
-                        <option value="5">5 年（溫和分批＋斷點續傳）</option>
-                        <option value="7">7 年（溫和分批＋斷點續傳）</option>
-                        <option value="10">10 年（溫和分批＋斷點續傳）</option>
+                        <option value="5">5 年</option>
+                        <option value="7">7 年</option>
+                        <option value="10">10 年</option>
                       </select>
                     </div>
                   </div>
-                  <div class="cfg-grid-2" style="margin-top:0.55rem;align-items:end;">
+                  <div class="cfg-grid-2" style="margin-top:0.5rem;align-items:end;">
                     <div class="cfg-field">
                       <label for="cfg-nd-threshold">隔日沖警戒門檻 (%)</label>
                       <input type="number" id="cfg-nd-threshold" min="1" max="80" step="1" value="15" />
                     </div>
                     <label class="cfg-check" style="padding-bottom:0.35rem;">
                       <input type="checkbox" id="cfg-exclude-nd" />
-                      <span>超過門檻自動剔除（未勾＝只做籌碼標示）</span>
+                      <span>超過門檻時自動剔除</span>
                     </label>
                   </div>
                 </div>
 
                 <div class="cfg-section">
-                  <div class="cfg-section-title"><span>1,000 萬模擬倉與流動性濾網</span></div>
+                  <div class="cfg-section-title"><span>模擬倉與篩選門檻</span></div>
                   <div class="cfg-grid-3">
                     <div class="cfg-field">
-                      <label for="cfg-initial-capital">模擬本金 (TWD)</label>
+                      <label for="cfg-initial-capital">初始本金</label>
                       <input type="number" id="cfg-initial-capital" step="100000" value="10000000" />
                     </div>
                     <div class="cfg-field">
@@ -200,27 +191,27 @@
                       <input type="number" id="cfg-max-pos-pct" min="1" max="50" step="1" value="10" />
                     </div>
                     <div class="cfg-field">
-                      <label for="cfg-max-exp-pct">最大總水位 (%)</label>
+                      <label for="cfg-max-exp-pct">總水位上限 (%)</label>
                       <input type="number" id="cfg-max-exp-pct" min="10" max="100" step="5" value="80" />
                     </div>
                   </div>
-                  <div class="cfg-grid-2" style="margin-top:0.55rem;">
+                  <div class="cfg-grid-2" style="margin-top:0.5rem;">
                     <div class="cfg-field">
-                      <label for="cfg-exec-mode">模擬撮合模式</label>
+                      <label for="cfg-exec-mode">模擬撮合方式</label>
                       <select id="cfg-exec-mode">
-                        <option value="T_PLUS_1_OPEN">T+1 開盤價（含漲跌停防呆）</option>
-                        <option value="T_CLOSE">T 日收盤價直接成交</option>
+                        <option value="T_PLUS_1_OPEN">隔日開盤價（含漲跌停防呆）</option>
+                        <option value="T_CLOSE">當日收盤價</option>
                       </select>
                     </div>
                     <div class="cfg-field">
-                      <label for="cfg-min-turnover">最小 5 日均成交金額 (TWD)</label>
+                      <label for="cfg-min-turnover">最小 5 日均成交額</label>
                       <input type="number" id="cfg-min-turnover" step="5000000" value="50000000" />
                     </div>
                   </div>
                 </div>
 
                 <div class="cfg-section">
-                  <div class="cfg-section-title"><span>啟用策略開關</span></div>
+                  <div class="cfg-section-title"><span>策略開關</span></div>
                   <div class="cfg-grid-2">
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-momentum" checked /><span>純動能爆量突破（多）</span></label>
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-trust" checked /><span>投信連買避雷針（多）</span></label>
@@ -232,31 +223,31 @@
                 </div>
 
                 <details class="cfg-section cfg-details">
-                  <summary>選配：雲端同步（R2 / GAS）與截圖推播（Telegram / Discord）</summary>
-                  <div style="margin-top:0.55rem;display:flex;flex-direction:column;gap:0.65rem;">
+                  <summary>雲端同步與推播通知（選配）</summary>
+                  <div style="margin-top:0.5rem;display:flex;flex-direction:column;gap:0.6rem;">
                     <div>
-                      <label class="cfg-check" style="margin-bottom:0.35rem;"><input type="checkbox" id="cfg-r2-enabled" /><strong>啟用 Cloudflare R2 同步</strong></label>
+                      <label class="cfg-check" style="margin-bottom:0.3rem;"><input type="checkbox" id="cfg-r2-enabled" /><strong>Cloudflare R2</strong></label>
                       <div class="cfg-grid-2">
                         <div class="cfg-field"><label for="cfg-r2-account">Account ID</label><input type="text" id="cfg-r2-account" /></div>
-                        <div class="cfg-field"><label for="cfg-r2-bucket">Bucket Name</label><input type="text" id="cfg-r2-bucket" /></div>
+                        <div class="cfg-field"><label for="cfg-r2-bucket">Bucket</label><input type="text" id="cfg-r2-bucket" /></div>
                         <div class="cfg-field"><label for="cfg-r2-key">Access Key ID</label><input type="text" id="cfg-r2-key" /></div>
                         <div class="cfg-field"><label for="cfg-r2-secret">Secret Access Key</label><input type="text" id="cfg-r2-secret" /></div>
                       </div>
                     </div>
                     <div>
-                      <label class="cfg-check" style="margin-bottom:0.35rem;"><input type="checkbox" id="cfg-gas-enabled" /><strong>啟用 GAS Webhook 備援</strong></label>
+                      <label class="cfg-check" style="margin-bottom:0.3rem;"><input type="checkbox" id="cfg-gas-enabled" /><strong>Google Apps Script</strong></label>
                       <div class="cfg-grid-2">
                         <div class="cfg-field"><label for="cfg-gas-url">Webhook URL</label><input type="url" id="cfg-gas-url" /></div>
-                        <div class="cfg-field"><label for="cfg-gas-token">Auth Token</label><input type="text" id="cfg-gas-token" /></div>
+                        <div class="cfg-field"><label for="cfg-gas-token">Token</label><input type="text" id="cfg-gas-token" /></div>
                       </div>
                     </div>
                     <div>
-                      <label class="cfg-check" style="margin-bottom:0.35rem;"><input type="checkbox" id="cfg-notify-enabled" /><strong>啟用無頭 K 線截圖推播插件</strong></label>
+                      <label class="cfg-check" style="margin-bottom:0.3rem;"><input type="checkbox" id="cfg-notify-enabled" /><strong>Telegram / Discord 推播</strong></label>
                       <div class="cfg-grid-2">
                         <div class="cfg-field"><label for="cfg-tg-token">Telegram Bot Token</label><input type="text" id="cfg-tg-token" /></div>
                         <div class="cfg-field"><label for="cfg-tg-chat">Telegram Chat ID</label><input type="text" id="cfg-tg-chat" /></div>
                       </div>
-                      <div class="cfg-field" style="margin-top:0.45rem;">
+                      <div class="cfg-field" style="margin-top:0.4rem;">
                         <label for="cfg-discord-url">Discord Webhook URL</label>
                         <input type="url" id="cfg-discord-url" />
                       </div>
@@ -267,7 +258,7 @@
 
               <!-- Raw YAML Editor View -->
               <div id="cfg-view-yaml" class="hidden">
-                <textarea id="tauri-config-editor" class="code-editor" placeholder="在 Tauri 桌面版點擊「重新讀取」即可檢視或手動編修完整 config.yaml..."></textarea>
+                <textarea id="tauri-config-editor" class="code-editor" placeholder="config.yaml"></textarea>
               </div>
             </div>
           </div>
@@ -275,27 +266,55 @@
       </div>
     </section>
 
-    <!-- Market Weather Status Strip -->
-    <section id="weather-banner" class="weather-strip weather-BULL" aria-label="大盤多空溫度計"></section>
+    <!-- Macro Water-Level & Market Environment Panel -->
+    <section class="panel" id="water-level-section" style="margin-bottom:1.25rem;" aria-label="大盤環境與總經水位面板">
+      <div class="panel-header" style="padding:0.8rem 1.25rem;">
+        <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
+          <h2 class="section-title" style="font-size:1.05rem;">總經水位與大盤環境</h2>
+          <span id="weather-status-pill" class="tag">載入中</span>
+        </div>
+        <button type="button" class="btn btn-sm" id="btn-toggle-water-level">展開水位指標</button>
+      </div>
+      <div class="panel-pad" style="padding:0.9rem 1.25rem;">
+        <div id="wl-summary-cards" class="wl-summary-grid"></div>
+        <div id="wl-detail-wrap" class="hidden" style="margin-top:0.9rem;">
+          <div class="table-wrap" style="border:1px solid var(--border);border-radius:6px;">
+            <table class="wl-table">
+              <thead>
+                <tr>
+                  <th style="width:44px;">層</th>
+                  <th>指標</th>
+                  <th style="text-align:right;">最新</th>
+                  <th style="text-align:right;">分位</th>
+                  <th style="text-align:center;">狀態</th>
+                  <th style="text-align:right;">歷史命中</th>
+                  <th style="text-align:right;">基準率</th>
+                </tr>
+              </thead>
+              <tbody id="wl-tbody"></tbody>
+            </table>
+          </div>
+          <div id="wl-footnote" style="font-size:0.74rem;color:var(--text-muted);margin-top:0.55rem;"></div>
+        </div>
+      </div>
+    </section>
 
-    <!-- 10M TWD Paper Portfolio Ledger -->
-    <section class="panel" style="margin-bottom:1.4rem;">
+    <!-- 10M Paper Portfolio: Positions & Defense Prices -->
+    <section class="panel" style="margin-bottom:1.35rem;">
       <div class="panel-header">
         <div>
-          <div class="eyebrow">AUTOMATED PAPER PORTFOLIO</div>
-          <h2 class="section-title">1,000 萬全自動資金水位模擬倉帳本</h2>
+          <h2 class="section-title">模擬倉持股與防守價</h2>
+          <div class="section-sub" style="font-size:0.77rem;">點選持股列可展開買進原因；距防守 ≤3% 自動標示預警。</div>
         </div>
         <div id="backtest-pill-wrap"></div>
       </div>
 
-      <!-- 5-Column Brokerage KPI Strip -->
       <div id="portfolio-kpis" class="kpi-strip"></div>
 
-      <!-- Dynamic Exposure Meter -->
       <div class="exposure-row">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.8rem;margin-bottom:0.45rem;flex-wrap:wrap;gap:0.4rem;">
-          <span>目前總持股水位 <strong id="exposure-current-txt" class="num" style="margin-left:0.3rem;">0.0%</strong></span>
-          <span style="color:var(--text-muted);">大盤溫度計允許水位上限（標記線）<strong id="exposure-cap-txt" class="num" style="margin-left:0.3rem;color:var(--warn);">80%</strong></span>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.79rem;margin-bottom:0.4rem;flex-wrap:wrap;gap:0.4rem;">
+          <span>持股水位 <strong id="exposure-current-txt" class="num" style="margin-left:0.25rem;">0.0%</strong></span>
+          <span style="color:var(--text-muted);">環境上限 <strong id="exposure-cap-txt" class="num" style="margin-left:0.2rem;color:var(--warn);">80%</strong></span>
         </div>
         <div class="meter-track">
           <div id="exposure-bar-fill" class="meter-fill" style="width:0%;"></div>
@@ -303,11 +322,10 @@
         </div>
       </div>
 
-      <!-- Ledger Underline Tabs -->
       <div class="tab-strip" style="padding:0 1rem;" role="tablist">
-        <button type="button" class="tab-item active" data-ledger-tab="open">目前持有庫存 <span class="tag num" id="count-open">0</span></button>
-        <button type="button" class="tab-item" data-ledger-tab="closed">歷史平倉紀錄 <span class="tag num" id="count-closed">0</span></button>
-        <button type="button" class="tab-item" data-ledger-tab="skipped">未買進／跳過紀錄 <span class="tag num" id="count-skipped">0</span></button>
+        <button type="button" class="tab-item active" data-ledger-tab="open">持股與防守價 <span class="tag num" id="count-open">0</span></button>
+        <button type="button" class="tab-item" data-ledger-tab="closed">歷史平倉 <span class="tag num" id="count-closed">0</span></button>
+        <button type="button" class="tab-item" data-ledger-tab="skipped">跳過紀錄 <span class="tag num" id="count-skipped">0</span></button>
       </div>
 
       <div id="ledger-open" class="ledger-panel table-wrap"></div>
@@ -315,27 +333,33 @@
       <div id="ledger-skipped" class="ledger-panel table-wrap hidden"></div>
     </section>
 
-    <!-- Funnel Picks & Zero-API-Key AI Review -->
+    <!-- Dual-Track Decision Queue & Collapsible Picks List -->
     <section>
-      <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:0.8rem;margin-bottom:0.9rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.75rem;">
         <div>
-          <div class="eyebrow">SCREENED CANDIDATES</div>
-          <h2 class="section-title">今日漏斗入選標的與籌碼體檢</h2>
-          <p class="section-sub">呈現白話入選理由、隔日沖分點佔比門檻（15% 警戒線）、客觀技術位階與免 Key AI 複盤提示詞。</p>
+          <h2 class="section-title">波段決策佇列與選股清單</h2>
+          <p class="section-sub" style="font-size:0.79rem;">動能依分數、低買依規模排列；點選任一列展開 K 線圖、籌碼、提示詞與擲筊。</p>
         </div>
-        <div class="seg-group" id="pick-filters">
-          <button type="button" class="seg-btn active" data-pick-filter="ALL">全部</button>
-          <button type="button" class="seg-btn" data-pick-filter="LONG">多方 LONG</button>
-          <button type="button" class="seg-btn" data-pick-filter="SHORT">空方 SHORT</button>
-          <button type="button" class="seg-btn" data-pick-filter="HEALTHY">僅看籌碼健康</button>
+        <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <div class="seg-group" id="pick-filters">
+            <button type="button" class="seg-btn active" data-pick-filter="ALL">全部</button>
+            <button type="button" class="seg-btn" data-pick-filter="ACTIONABLE">可進場</button>
+            <button type="button" class="seg-btn" data-pick-filter="LONG">多方</button>
+            <button type="button" class="seg-btn" data-pick-filter="SHORT">空方</button>
+            <button type="button" class="seg-btn" data-pick-filter="HEALTHY">籌碼健康</button>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-toggle-all-picks">全部展開</button>
         </div>
       </div>
 
-      <div id="picks-grid" class="picks-grid"></div>
+      <div id="queue-summary-cards" class="wl-summary-grid" style="margin-bottom:0.75rem;"></div>
+
+      <div id="picks-list" class="picks-list"></div>
+      <div id="queue-policy-footer" class="panel queue-footer hidden" style="margin-top:-1px;border-top-left-radius:0;border-top-right-radius:0;"></div>
     </section>
 
     <div class="disclaimer">
-      <strong>客觀技術位階與模擬倉免責聲明：</strong>卡片所列「關鍵突破／頸線」、「20 日均線支撐」與「ATR 風險參考線」均由歷史價量公式客觀運算得出，非進出場價格保證，亦不構成任何投資建議。投資人應自行評估風險並自負盈虧。
+      <strong>免責聲明：</strong>技術位階、策略訊號與模擬績效皆由歷史價量公式計算，僅供研究複盤參考，不構成投資建議。
     </div>
   </main>
 
@@ -343,23 +367,42 @@
   <div id="prompt-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="prompt-modal-title">
     <div class="modal-box">
       <div class="modal-head">
-        <strong id="prompt-modal-title" style="font-size:0.94rem;">AI 複盤提示詞預覽（免 API Key）</strong>
+        <strong id="prompt-modal-title" style="font-size:0.92rem;">AI 複盤提示詞</strong>
         <button type="button" class="btn btn-ghost btn-sm" id="btn-close-modal">關閉</button>
       </div>
       <div class="modal-body">
-        <p style="margin:0 0 0.6rem;font-size:0.8rem;color:var(--text-muted);">可直接複製貼至網頁版 ChatGPT / Gemini 進行盤後覆盤，亦可先微調文字內容。</p>
-        <textarea id="prompt-modal-text" class="code-editor" style="min-height:280px;"></textarea>
+        <textarea id="prompt-modal-text" class="code-editor" style="min-height:270px;"></textarea>
       </div>
       <div class="modal-foot">
         <button type="button" class="btn btn-sm" id="btn-modal-cancel">取消</button>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-modal-copy">複製提示詞至剪貼簿</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-modal-copy">複製至剪貼簿</button>
       </div>
     </div>
   </div>
 
-  <footer>
-    TW-Stock-Radar Dashboard • Offline Mock / Local JSON / R2 + GAS Failover / Tauri Native
-  </footer>
+  <!-- Poe Divination (擲筊) Modal -->
+  <div id="poe-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="poe-modal-title">
+    <div class="modal-box" style="max-width:440px;">
+      <div class="modal-head">
+        <strong id="poe-modal-title" style="font-size:0.92rem;">擲筊問盤勢</strong>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-close-poe">關閉</button>
+      </div>
+      <div class="modal-body">
+        <div class="poe-stage">
+          <div id="poe-blocks" class="poe-blocks" aria-hidden="true"></div>
+          <div id="poe-verdict" class="poe-verdict">準備擲筊</div>
+          <div id="poe-desc" style="font-size:0.84rem;color:var(--text-secondary);max-width:34ch;"></div>
+          <div id="poe-streak" style="margin-top:0.65rem;font-size:0.77rem;color:var(--text-muted);" class="num"></div>
+        </div>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;align-items:center;">
+        <span style="font-size:0.72rem;color:var(--text-muted);">純屬趣味參考，交易仍請嚴守風控</span>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-toss-again">再擲一次</button>
+      </div>
+    </div>
+  </div>
+
+  <footer>TW-Stock-Radar</footer>
 
   <script src="assets/app.js"></script>
   <script src="assets/dashboard.js"></script>

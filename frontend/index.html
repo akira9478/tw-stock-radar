@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TW-Stock-Radar｜跨平台台股多空動能與籌碼漏斗分析系統</title>
+  <title>TW-Stock-Radar｜台股多空動能與籌碼漏斗分析系統</title>
   <link rel="stylesheet" href="assets/style.css" />
 </head>
 <body>
@@ -17,9 +17,9 @@
           <span>TW-Stock-Radar</span>
         </a>
         <nav class="nav-links" aria-label="主導覽">
-          <a href="index.html" class="active">架構總覽</a>
+          <a href="index.html" class="active">總覽</a>
           <a href="dashboard.html">看盤與模擬倉</a>
-          <a href="guide.html">部署教學</a>
+          <a href="guide.html">使用說明</a>
         </nav>
       </div>
       <div class="nav-right">
@@ -30,56 +30,52 @@
   </header>
 
   <main class="container">
-    <!-- Editorial Hero + Realistic Mini-Terminal Preview -->
+    <!-- Concise Editorial Hero + Live Preview -->
     <section class="hero-grid">
       <div>
-        <div class="eyebrow">OPEN-SOURCE QUANTITATIVE RADAR • v1.0.0</div>
-        <h1 class="hero-title">台股多空動能篩選、分點隔日沖避雷與全自動模擬倉</h1>
+        <div class="eyebrow">TAIWAN STOCK RADAR</div>
+        <h1 class="hero-title">台股多空選股、籌碼標示與全自動模擬倉</h1>
         <p class="hero-lead">
-          一套零強制伺服器依賴、不綁定 AI API Key 的跨平台台股盤後量化系統。整合免費證交所／櫃買資料、六大插件式多空策略、局部券商分點濾網與 1,000 萬全自動水位模擬帳本，支援 <strong>Tauri 桌面控制台</strong>離線直跑，或於 <strong>PVE / Linux</strong> 無人值守雙軌發布至 R2 與 GAS。
+          盤後自動掃描全市場價量與法人動向，依多空策略篩選標的、標示籌碼結構與 K 線位階，並以 1,000 萬模擬帳戶自動控管水位與記錄進出原因。
         </p>
         <div class="hero-cta">
           <a href="dashboard.html" class="btn btn-primary">
-            進入看盤與模擬倉儀表板
+            開啟看盤與模擬倉
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
           </a>
-          <a href="guide.html" class="btn">閱讀部署與排程文件</a>
+          <a href="guide.html" class="btn">安裝與排程說明</a>
         </div>
 
         <div class="hero-spec-bar">
           <div class="spec-item">
-            <div class="k">支援環境</div>
-            <div class="v">Win / Mac / Linux / PVE</div>
+            <div class="k">跨平台使用</div>
+            <div class="v">桌面版 / 網頁 / 命令列</div>
           </div>
           <div class="spec-item">
-            <div class="k">零設定試跑</div>
-            <div class="v mono">main.py --demo</div>
-          </div>
-          <div class="spec-item">
-            <div class="k">模擬帳本基準</div>
+            <div class="k">模擬帳本</div>
             <div class="v num">10,000,000 TWD</div>
           </div>
           <div class="spec-item">
-            <div class="k">外部付費依賴</div>
-            <div class="v">無（免行情費、免 API Key）</div>
+            <div class="k">歷史資料</div>
+            <div class="v">預設 2 年（可設至 10 年）</div>
           </div>
         </div>
       </div>
 
-      <!-- Realistic Miniature Ledger & Signal Preview (Strictly Fictional Tickers) -->
-      <div class="preview-window" aria-label="系統儀表板即時預覽（虛構測試資料）">
+      <!-- Miniature Preview -->
+      <div class="preview-window" aria-label="範例預覽">
         <div class="preview-topbar">
-          <span class="mono">daily_report.json • 2026-12-22</span>
+          <span class="mono">範例預覽 • 2026-12-22</span>
           <span class="tag tag-long"><span class="status-dot dot-up"></span>多頭順風區 • 上限 80%</span>
         </div>
         <div class="preview-body">
           <div class="mini-stat-row">
             <div class="mini-stat">
-              <div class="lbl">模擬倉總淨值</div>
+              <div class="lbl">模擬倉淨值</div>
               <div class="val num">10,245,000</div>
             </div>
             <div class="mini-stat">
-              <div class="lbl">目前持股水位</div>
+              <div class="lbl">持股水位</div>
               <div class="val num">40.2%</div>
             </div>
             <div class="mini-stat">
@@ -88,107 +84,80 @@
             </div>
           </div>
 
-          <div class="eyebrow" style="margin-bottom:0.35rem;">今日漏斗精選範例（虛構代號）</div>
+          <div class="eyebrow" style="margin-bottom:0.35rem;">入選範例（虛構代號）</div>
           <div class="mini-row">
-            <div>
-              <strong>9999 範例科技</strong>
-              <span class="tag" style="margin-left:0.35rem;">純動能爆量突破</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:0.6rem;">
-              <span class="tag tag-ok">隔日沖 3.5%</span>
-              <span class="num text-up" style="font-weight:700;">106.50 (+4.2%)</span>
-            </div>
+            <div><strong>9999 範例科技</strong> <span class="tag" style="margin-left:0.3rem;">純動能爆量突破</span></div>
+            <span class="num text-up" style="font-weight:700;">106.50 (+4.2%)</span>
           </div>
           <div class="mini-row">
-            <div>
-              <strong>6666 示範半導體</strong>
-              <span class="tag" style="margin-left:0.35rem;">均線多頭回測</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:0.6rem;">
-              <span class="tag tag-ok">隔日沖 4.1%</span>
-              <span class="num text-up" style="font-weight:700;">155.50 (+1.6%)</span>
-            </div>
+            <div><strong>6666 示範半導體</strong> <span class="tag" style="margin-left:0.3rem;">均線多頭回測</span></div>
+            <span class="num text-up" style="font-weight:700;">155.50 (+1.6%)</span>
           </div>
           <div class="mini-row">
-            <div>
-              <strong>5555 樣本重電</strong>
-              <span class="tag tag-short" style="margin-left:0.35rem;">帶量跌破月季線</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:0.6rem;">
-              <span class="tag tag-warn">券資比 7.8%</span>
-              <span class="num text-down" style="font-weight:700;">103.00 (-5.1%)</span>
-            </div>
-          </div>
-          <div class="mini-row">
-            <div>
-              <strong>7777 模擬光電</strong>
-              <span class="tag tag-danger" style="margin-left:0.35rem;">T+1 漲停鎖死跳過</span>
-            </div>
-            <span style="font-size:0.76rem;color:var(--text-muted);">撮合防呆自動取消</span>
+            <div><strong>5555 樣本重電</strong> <span class="tag tag-short" style="margin-left:0.3rem;">帶量跌破月季線</span></div>
+            <span class="num text-down" style="font-weight:700;">103.00 (-5.1%)</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Interactive 5-Stage Quantitative Funnel Architecture -->
+    <!-- Interactive 5-Stage Funnel -->
     <section class="funnel-wrap">
-      <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.9rem;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.85rem;">
         <div>
-          <div class="eyebrow">PIPELINE ARCHITECTURE</div>
-          <h2 class="section-title">五階段漏斗選股作業流程</h2>
-          <p class="section-sub">點選任一階段檢視過濾規則、防呆保護與對應後端原始碼位置。</p>
+          <h2 class="section-title">五階段選股與記帳流程</h2>
+          <p class="section-sub">點擊步驟查看各階段運作方式。</p>
         </div>
-        <span class="tag">點擊下方步驟切換細節</span>
       </div>
 
-      <div class="funnel-track" role="tablist" aria-label="五階段選股漏斗流程">
+      <div class="funnel-track" role="tablist" aria-label="選股流程">
         <div class="funnel-step active" data-step="1" tabindex="0">
           <div class="funnel-step-num"><span>STEP 01</span><span class="mono">100%</span></div>
-          <h3>全市場免費 API 掃描</h3>
-          <p>TWSE / TPEx OpenAPI 價量、法人、融券與加權指數，搭配 FinMind / yfinance 斷點續傳。</p>
+          <h3>全市場盤後掃描</h3>
+          <p>更新價量、法人、融券與歷史日 K</p>
           <div class="funnel-bar">
             <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:100%;"></div></div>
-            <div class="funnel-metric-txt num">~1,800 檔上市櫃</div>
+            <div class="funnel-metric-txt num">~1,900 檔</div>
           </div>
         </div>
 
         <div class="funnel-step" data-step="2" tabindex="0">
           <div class="funnel-step-num"><span>STEP 02</span><span class="mono">2.5%</span></div>
-          <h3>多空指標初選與大盤溫度計</h3>
-          <p>流動性濾網、六大插件策略初選，並依加權指數 MA20/MA60 動態決定持股上限。</p>
+          <h3>策略初選與大盤環境</h3>
+          <p>多空策略篩選並判定持股水位上限</p>
           <div class="funnel-bar">
             <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:36%;"></div></div>
-            <div class="funnel-metric-txt num">&lt; 50 檔候選</div>
+            <div class="funnel-metric-txt num">&lt; 50 檔</div>
           </div>
         </div>
 
         <div class="funnel-step" data-step="3" tabindex="0">
-          <div class="funnel-step-num"><span>STEP 03</span><span class="mono">0.4%</span></div>
-          <h3>局部券商分點籌碼濾網</h3>
-          <p>分離當沖與隔日沖主力淨買量，主動剔除隔日沖佔比 &gt; 15% 之假突破地雷。</p>
+          <div class="funnel-step-num"><span>STEP 03</span><span class="mono">TAG</span></div>
+          <h3>籌碼與分點標示</h3>
+          <p>評估法人、當沖與隔日沖集中度</p>
           <div class="funnel-bar">
             <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:18%;"></div></div>
-            <div class="funnel-metric-txt num">3 ~ 12 檔精選</div>
+            <div class="funnel-metric-txt">紅黃綠燈號</div>
           </div>
         </div>
 
         <div class="funnel-step" data-step="4" tabindex="0">
           <div class="funnel-step-num"><span>STEP 04</span><span class="mono">AUTO</span></div>
-          <h3>1,000 萬全自動模擬倉記帳</h3>
-          <p>T+1 開盤價撮合防呆、真實稅費計算，強制寫入買進、平倉與未買進跳過原因。</p>
+          <h3>1,000 萬模擬倉記帳</h3>
+          <p>T+1 撮合防呆並記錄進出與跳過原因</p>
           <div class="funnel-bar">
             <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:12%;"></div></div>
-            <div class="funnel-metric-txt num">SQLite 模擬帳本</div>
+            <div class="funnel-metric-txt">自動帳本</div>
           </div>
         </div>
 
         <div class="funnel-step" data-step="5" tabindex="0">
-          <div class="funnel-step-num"><span>STEP 05</span><span class="mono">SYNC</span></div>
-          <h3>白話報告與 AI 複盤提示詞</h3>
-          <p>輸出 Local / R2 / GAS 雙軌 JSON、無頭 K 線截圖推播，以及免 Key 一鍵複製 Prompt。</p>
+          <div class="funnel-step-num"><span>STEP 05</span><span class="mono">VIEW</span></div>
+          <h3>K 線、分享圖與複盤</h3>
+          <p>互動 K 線、匯出靜態圖卡與 AI 提示詞</p>
           <div class="funnel-bar">
             <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:8%;"></div></div>
-            <div class="funnel-metric-txt">Tauri / Web / Bot</div>
+            <div class="funnel-metric-txt">看盤與複盤</div>
           </div>
         </div>
       </div>
@@ -196,46 +165,12 @@
       <div id="funnel-inspector" class="funnel-inspector" aria-live="polite"></div>
     </section>
 
-    <!-- Two Operational Modes -->
-    <section style="margin-top:2.2rem;">
-      <div class="eyebrow">DEPLOYMENT MODES</div>
-      <h2 class="section-title" style="margin-bottom:0.9rem;">雙軌運行模式，一套 Monorepo 程式碼</h2>
-
-      <div class="grid-3">
-        <div class="panel panel-pad">
-          <div class="eyebrow">DESKTOP • 零伺服器</div>
-          <h3 style="margin:0.35rem 0 0.45rem;font-size:0.98rem;">Tauri 桌面控制台</h3>
-          <p style="margin:0;color:var(--text-secondary);font-size:0.84rem;">
-            免設 R2 或 GAS。於桌面介面直接編修 <code>backend/config.yaml</code>、觸發本機 Python 引擎、串流檢視 <code>--json-progress</code> 進度條並離線讀取本地報告。
-          </p>
-        </div>
-
-        <div class="panel panel-pad">
-          <div class="eyebrow">SERVER • 無人值守</div>
-          <h3 style="margin:0.35rem 0 0.45rem;font-size:0.98rem;">PVE / Linux 排程雙軌備援</h3>
-          <p style="margin:0;color:var(--text-secondary);font-size:0.84rem;">
-            由排程執行 <code>cli.py daily</code>，自動將報告同步至 Cloudflare R2 與 Google Apps Script (<code>Code.gs</code>)，並可啟用無頭 <code>mplfinance</code> 截圖推播至 Telegram / Discord。
-          </p>
-        </div>
-
-        <div class="panel panel-pad">
-          <div class="eyebrow">STATIC • 開源合規</div>
-          <h3 style="margin:0.35rem 0 0.45rem;font-size:0.98rem;">GitHub Pages 零依賴儀表板</h3>
-          <p style="margin:0;color:var(--text-secondary);font-size:0.84rem;">
-            純原生 HTML / CSS / JS，預設僅載入虛構範例資料（如 <code>9999 範例科技</code>）。使用者可於瀏覽器本機拖曳 JSON 或填入個人 R2 / GAS 連結直接看盤。
-          </p>
-        </div>
-      </div>
-    </section>
-
     <div class="disclaimer">
-      <strong>開源合規與研究免責聲明：</strong>本公開展示頁面嚴格隔離真實交易所即時與歷史報價，預設呈現皆為虛構代號測試集。系統所提供之技術位階、策略訊號與模擬倉績效僅供程式交易邏輯研究，不構成任何投資建議。
+      <strong>免責聲明：</strong>公開網頁預設僅顯示虛構代號範例。系統產出之策略訊號、技術位階與模擬績效僅供研究參考，不構成任何投資建議。
     </div>
   </main>
 
-  <footer>
-    TW-Stock-Radar • Cross-Platform Quantitative Funnel &amp; Paper Portfolio System
-  </footer>
+  <footer>TW-Stock-Radar</footer>
 
   <script src="assets/app.js"></script>
 </body>

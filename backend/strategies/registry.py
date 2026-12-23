@@ -104,8 +104,23 @@ class StrategyRunner:
             for strategy in self.strategies:
                 signal = strategy.evaluate(symbol, str(meta["name"]), enriched)
                 if signal is not None:
+                    signal.market = str(meta.get("market", "TWSE"))
+                    signal.avg_turnover_5 = float(latest.get("avg_turnover_5", 0.0) or 0.0)
                     if win_rates and strategy.strategy_id in win_rates:
                         signal.backtest_win_rate = float(win_rates[strategy.strategy_id])
+                    # Attach compact last 60 trading days OHLCV for instant frontend K-line chart rendering
+                    tail_df = enriched.tail(60)
+                    signal.kline = [
+                        [
+                            str(r["trade_date"]),
+                            round(float(r["open"]), 2),
+                            round(float(r["high"]), 2),
+                            round(float(r["low"]), 2),
+                            round(float(r["close"]), 2),
+                            int(r["volume"]),
+                        ]
+                        for _, r in tail_df.iterrows()
+                    ]
                     preliminary.append((signal, chip_ctx))
 
         preliminary.sort(key=lambda item: item[0].score, reverse=True)

@@ -73,6 +73,14 @@ CREATE TABLE IF NOT EXISTS market_index (
 );
 CREATE INDEX IF NOT EXISTS idx_market_index_date ON market_index(index_code, trade_date);
 
+CREATE TABLE IF NOT EXISTS macro_series (
+    series_code TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    close REAL NOT NULL,
+    PRIMARY KEY (series_code, trade_date)
+);
+CREATE INDEX IF NOT EXISTS idx_macro_series_code_date ON macro_series(series_code, trade_date);
+
 CREATE TABLE IF NOT EXISTS sync_checkpoints (
     task_key TEXT NOT NULL,
     symbol TEXT NOT NULL,
@@ -174,6 +182,23 @@ class RadarDatabase:
     def init_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            # Non-destructive schema migration for existing SQLite databases
+            cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(paper_trades)").fetchall()
+            }
+            if "bucket" not in cols:
+                conn.execute(
+                    "ALTER TABLE paper_trades ADD COLUMN bucket TEXT NOT NULL DEFAULT 'momentum'"
+                )
+            p_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(paper_pending_orders)").fetchall()
+            }
+            if "bucket" not in p_cols:
+                conn.execute(
+                    "ALTER TABLE paper_pending_orders ADD COLUMN bucket TEXT NOT NULL DEFAULT 'momentum'"
+                )
 
     # ------------------------------------------------------------------
     # Stocks & Market Data Upserts
@@ -290,6 +315,41 @@ class RadarDatabase:
                 rows_list,
             )
         return len(rows_list)
+
+    def upsert_macro_series(self, rows: Iterable[Tuple[str, str, float]]) -> int:
+        rows_list = list(rows)
+        if not rows_list:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO macro_series (series_code, trade_date, close)
+                VALUES (?, ?, ?)
+                ON CONFLICT(series_code, trade_date) DO UPDATE SET
+                    close=excluded.close
+                """,
+                rows_list,
+            )
+        return len(rows_list)
+
+    def get_macro_series_df(self, series_codes: Optional[List[str]] = None) -> pd.DataFrame:
+        with self.connect() as conn:
+            if series_codes:
+                placeholders = ",".join("?" for _ in series_codes)
+                return pd.read_sql_query(
+                    f"""
+                    SELECT series_code, trade_date, close
+                    FROM macro_series
+                    WHERE series_code IN ({placeholders})
+                    ORDER BY trade_date ASC
+                    """,
+                    conn,
+                    params=series_codes,
+                )
+            return pd.read_sql_query(
+                "SELECT series_code, trade_date, close FROM macro_series ORDER BY trade_date ASC",
+                conn,
+            )
 
     # ------------------------------------------------------------------
     # Checkpoints (Breakpoint Resume)

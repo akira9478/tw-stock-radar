@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>部署與插件教學｜TW-Stock-Radar</title>
+  <title>使用與排程說明｜TW-Stock-Radar</title>
   <link rel="stylesheet" href="assets/style.css" />
 </head>
 <body>
@@ -17,9 +17,9 @@
           <span>TW-Stock-Radar</span>
         </a>
         <nav class="nav-links" aria-label="主導覽">
-          <a href="index.html">架構總覽</a>
+          <a href="index.html">總覽</a>
           <a href="dashboard.html">看盤與模擬倉</a>
-          <a href="guide.html" class="active">部署教學</a>
+          <a href="guide.html" class="active">使用說明</a>
         </nav>
       </div>
       <div class="nav-right">
@@ -31,177 +31,87 @@
 
   <main class="container">
     <div class="docs-layout">
-      <!-- Sticky Sidebar TOC -->
       <aside class="docs-toc" aria-label="章節目錄">
-        <div class="eyebrow" style="padding:0 0.55rem 0.5rem;">DOCUMENTATION</div>
-        <a href="#guide-local">1. 本機安裝與 Demo 試跑</a>
-        <a href="#guide-tauri">2. Tauri 桌面控制台</a>
-        <a href="#guide-pve">3. PVE / Linux 自動排程</a>
-        <a href="#guide-cloud">4. R2 與 GAS 雙軌備援</a>
-        <a href="#guide-plugins">5. 無頭 K 線圖與推播插件</a>
+        <div class="eyebrow" style="padding:0 0.55rem 0.5rem;">GUIDE</div>
+        <a href="#guide-desktop">1. 桌面版快速上手</a>
+        <a href="#guide-python">2. Python 命令列執行</a>
+        <a href="#guide-schedule">3. 每日自動排程</a>
+        <a href="#guide-cloud">4. 雲端同步與通知（選配）</a>
       </aside>
 
-      <!-- Main Documentation Content -->
-      <div style="display:flex;flex-direction:column;gap:1.25rem;min-width:0;">
-        <header style="padding-bottom:1rem;border-bottom:1px solid var(--border);">
-          <div class="eyebrow">DEPLOYMENT HANDBOOK</div>
-          <h1 style="margin:0.35rem 0 0.4rem;font-size:1.65rem;letter-spacing:-0.02em;">完整部署、排程與插件擴充指南</h1>
-          <p style="margin:0;color:var(--text-secondary);font-size:0.9rem;">
-            涵蓋本機 Python 快速啟動、Tauri 桌面封裝、PVE / Linux 盤後排程、Cloudflare R2 ＋ Google Apps Script 雙軌備援，以及無頭 K 線截圖通知插件。
+      <div style="display:flex;flex-direction:column;gap:1.2rem;min-width:0;">
+        <header style="padding-bottom:0.9rem;border-bottom:1px solid var(--border);">
+          <h1 style="margin:0 0 0.35rem;font-size:1.55rem;letter-spacing:-0.02em;">安裝、排程與選配功能說明</h1>
+          <p style="margin:0;color:var(--text-secondary);font-size:0.88rem;">
+            桌面版下載安裝即可使用；若於本機或 Linux 伺服器執行，僅需 Python 3.10+。
           </p>
         </header>
 
-        <!-- Section 1 -->
-        <section class="panel panel-pad" id="guide-local">
-          <div class="eyebrow">SECTION 01</div>
-          <h2 style="margin:0.3rem 0 0.45rem;font-size:1.1rem;">1. 本機環境建立與零設定 <code>--demo</code> 試跑</h2>
-          <p style="margin:0 0 0.7rem;color:var(--text-secondary);font-size:0.86rem;">
-            支援 Windows / macOS / Linux（需 Python 3.10+）。使用 <code>--demo</code> 模式無需申請 API Key 亦無需連網，即可跑通「選股漏斗 ➔ 分點過濾 ➔ 1,000 萬模擬倉記帳 ➔ JSON 輸出」。
-          </p>
-          <div class="code-block">
-            <button type="button" class="copy-code-btn">複製</button>
-            <pre><code>git clone https://github.com/&lt;your-org&gt;/tw-stock-radar.git
-cd tw-stock-radar/backend
-
-# 建立虛擬環境並安裝依賴
-python -m venv .venv
-
-# Windows PowerShell（不依賴 Activate.ps1 執行原則）
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe main.py --demo
-
-# macOS / Linux
-# source .venv/bin/activate
-# pip install -r requirements.txt
-# python main.py --demo</code></pre>
-          </div>
-          <p style="margin:0.65rem 0 0;color:var(--text-muted);font-size:0.82rem;">
-            產出的 <code>output/daily_report.json</code> 可直接拖曳至 <code>dashboard.html</code> 的「本地 JSON」分頁檢視。
-          </p>
+        <section class="panel panel-pad" id="guide-desktop">
+          <h2 style="margin:0 0 0.45rem;font-size:1.05rem;">1. 桌面版快速上手</h2>
+          <ol style="margin:0;padding-left:1.2rem;color:var(--text-secondary);font-size:0.86rem;line-height:1.7;">
+            <li>從 GitHub Releases 下載對應作業系統的安裝檔並安裝。</li>
+            <li>開啟後進入「看盤與模擬倉 ➔ 本機執行與設定」，於右側表單調整資金、年數或 API Key 並儲存。</li>
+            <li>取消勾選「測試模式」後，首次先點一次<strong>「更新歷史資料庫」</strong>，完成後再點<strong>「執行今日選股與模擬倉」</strong>。</li>
+            <li>Windows 使用者可直接於左下角設定週一至週五自動盤後排程。</li>
+          </ol>
         </section>
 
-        <!-- Section 2 -->
-        <section class="panel panel-pad" id="guide-tauri">
-          <div class="eyebrow">SECTION 02</div>
-          <h2 style="margin:0.3rem 0 0.45rem;font-size:1.1rem;">2. Tauri 桌面版一體化執行</h2>
-          <p style="margin:0 0 0.7rem;color:var(--text-secondary);font-size:0.86rem;">
-            <code>src-tauri/</code> 直接封裝 <code>../frontend</code>，並在 Rust 橋接層實作 <code>check_python_env</code>、<code>read_config_yaml</code>、<code>write_config_yaml</code>、<code>read_latest_report</code> 與即時解析 <code>--json-progress</code> 的 <code>run_python_pipeline</code>。免架設任何伺服器或 R2/GAS 即可離線運作。
+        <section class="panel panel-pad" id="guide-python">
+          <h2 style="margin:0 0 0.45rem;font-size:1.05rem;">2. Python 命令列執行</h2>
+          <p style="margin:0 0 0.6rem;color:var(--text-secondary);font-size:0.85rem;">
+            適用於 Windows / macOS / Linux（需 Python 3.10+）：
           </p>
           <div class="code-block">
             <button type="button" class="copy-code-btn">複製</button>
-            <pre><code># 需先安裝 Rust (rustup) 與 Tauri CLI (cargo install tauri-cli)
-cd tw-stock-radar/src-tauri
+            <pre><code>cd tw-stock-radar/backend
+cp config.example.yaml config.yaml
 
-# 開發模式啟動桌面應用程式
-cargo tauri dev
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 
-# 編譯為 Windows (.msi / .exe) / macOS (.dmg) / Linux (.AppImage)
-cargo tauri build</code></pre>
+# 首次補齊歷史 K 線（預設 2 年，可加 --years 5 或 10）
+.venv/bin/python cli.py sync
+
+# 執行今日盤後選股與模擬倉
+.venv/bin/python cli.py daily</code></pre>
           </div>
         </section>
 
-        <!-- Section 3 -->
-        <section class="panel panel-pad" id="guide-pve">
-          <div class="eyebrow">SECTION 03</div>
-          <h2 style="margin:0.3rem 0 0.45rem;font-size:1.1rem;">3. Windows 與 PVE / Linux 每日無人值守排程</h2>
-          <p style="margin:0 0 0.65rem;color:var(--text-secondary);font-size:0.86rem;">
-            建議於台股盤後三大法人與融資融券公布後（週一至週五 <strong>16:35</strong>）自動執行。
-          </p>
-          <strong style="display:block;font-size:0.86rem;margin-bottom:0.35rem;">方式 A：Windows 工作排程器（桌面版一鍵設定，或 PowerShell 腳本）</strong>
-          <p style="margin:0 0 0.5rem;color:var(--text-muted);font-size:0.82rem;">
-            可直接於 Tauri 桌面控制台左下角點「啟用自動排程」，或於 PowerShell 執行內建腳本（背景靜默執行、不跳黑框、免系統管理員權限）：
-          </p>
+        <section class="panel panel-pad" id="guide-schedule">
+          <h2 style="margin:0 0 0.45rem;font-size:1.05rem;">3. 每日自動排程（週一至週五 16:35）</h2>
+          <strong style="display:block;font-size:0.84rem;margin-bottom:0.3rem;">Windows（PowerShell 腳本，或直接於桌面版點選啟用）</strong>
           <div class="code-block">
             <button type="button" class="copy-code-btn">複製</button>
-            <pre><code># 建立週一至週五 16:35 自動排程（自動偵測桌面版引擎或本機 .venv）
-.\scripts\setup_windows_schedule.ps1 -Time "16:35"
-
-# 查詢狀態 / 移除排程
+            <pre><code>.\scripts\setup_windows_schedule.ps1 -Time "16:35"
 .\scripts\setup_windows_schedule.ps1 -Status
 .\scripts\setup_windows_schedule.ps1 -Remove</code></pre>
           </div>
-          <strong style="display:block;font-size:0.86rem;margin:0.85rem 0 0.35rem;">方式 B：PVE (LXC) / Linux crontab 排程</strong>
+          <strong style="display:block;font-size:0.84rem;margin:0.8rem 0 0.3rem;">Linux 伺服器（crontab）</strong>
           <div class="code-block">
             <button type="button" class="copy-code-btn">複製</button>
-            <pre><code># 1. 建立正式設定檔
-cp /opt/tw-stock-radar/backend/config.example.yaml /opt/tw-stock-radar/backend/config.yaml
-
-# 2. 首次補齊近 2 年（可自訂 1~10 年）歷史還原 K 線（內建 SQLite 斷點續傳）
-/opt/tw-stock-radar/backend/.venv/bin/python /opt/tw-stock-radar/backend/cli.py sync --years 2
-
-# 3. 加入 crontab 排程（週一至週五 16:35 自動更新）
+            <pre><code>sudo timedatectl set-timezone Asia/Taipei
+# crontab -e 加入：
 35 16 * * 1-5 /opt/tw-stock-radar/backend/.venv/bin/python /opt/tw-stock-radar/backend/cli.py daily &gt;&gt; /var/log/tw-stock-radar.log 2&gt;&amp;1</code></pre>
           </div>
         </section>
 
-        <!-- Section 4 -->
         <section class="panel panel-pad" id="guide-cloud">
-          <div class="eyebrow">SECTION 04</div>
-          <h2 style="margin:0.3rem 0 0.55rem;font-size:1.1rem;">4. Cloudflare R2 與 Google Apps Script (GAS) 雙軌同步</h2>
-          <div class="grid-2" style="margin-bottom:0.85rem;">
-            <div style="border:1px solid var(--border);border-radius:6px;padding:0.9rem;background:var(--surface-subtle);">
-              <strong style="display:block;font-size:0.88rem;margin-bottom:0.4rem;">Cloudflare R2（主資料源）</strong>
-              <ol style="margin:0;padding-left:1.15rem;color:var(--text-secondary);font-size:0.82rem;line-height:1.6;">
-                <li>於 Cloudflare R2 建立 Bucket 並啟用 Public URL，設定 CORS 允許您的 GitHub Pages 網域 GET。</li>
-                <li>建立具備 Object Read &amp; Write 權限之 R2 API Token。</li>
-                <li>於 <code>config.yaml</code> 啟用 <code>exporters.cloudflare_r2.enabled: true</code> 並以環境變數注入金鑰。</li>
-              </ol>
-            </div>
-            <div style="border:1px solid var(--border);border-radius:6px;padding:0.9rem;background:var(--surface-subtle);">
-              <strong style="display:block;font-size:0.88rem;margin-bottom:0.4rem;">Google Apps Script（<code>gas/Code.gs</code> 備援）</strong>
-              <ol style="margin:0;padding-left:1.15rem;color:var(--text-secondary);font-size:0.82rem;line-height:1.6;">
-                <li>建立新 Google Sheet ➔「擴充功能 ➔ Apps Script」，貼上 <code>gas/Code.gs</code>。</li>
-                <li>於「指令碼屬性」新增 <code>API_TOKEN</code> 驗證密鑰。</li>
-                <li>部署為網頁應用程式（執行身分：我；存取權：所有人），填入 <code>config.yaml</code> 與前端備援欄位。</li>
-              </ol>
-            </div>
-          </div>
-          <div class="code-block">
-            <button type="button" class="copy-code-btn">複製</button>
-            <pre><code># 建議以環境變數注入所有外部金鑰（避免明文存入設定檔）
-export TW_RADAR_FINMIND_TOKEN="your_free_finmind_token"
-export TW_RADAR_R2_ACCOUNT_ID="your_cloudflare_account_id"
-export TW_RADAR_R2_ACCESS_KEY_ID="your_r2_access_key"
-export TW_RADAR_R2_SECRET_ACCESS_KEY="your_r2_secret_key"
-export TW_RADAR_R2_BUCKET="your-bucket-name"
-export TW_RADAR_GAS_WEBHOOK_URL="https://script.google.com/macros/s/xxxx/exec"
-export TW_RADAR_GAS_TOKEN="your_shared_api_token"</code></pre>
-          </div>
-        </section>
-
-        <!-- Section 5 -->
-        <section class="panel panel-pad" id="guide-plugins">
-          <div class="eyebrow">SECTION 05</div>
-          <h2 style="margin:0.3rem 0 0.45rem;font-size:1.1rem;">5. 無頭 K 線圖生成與 Telegram / Discord 推播插件</h2>
-          <p style="margin:0 0 0.7rem;color:var(--text-secondary);font-size:0.86rem;">
-            <code>backend/plugins/notifier.py</code> 採用 <code>matplotlib.use('Agg')</code> 搭配 <code>mplfinance</code>，可在無螢幕 Linux / PVE 主機自動繪製台股紅漲綠跌 K 線圖（疊加 5/20 日均線、突破頸線、MA20 支撐與 ATR 風險參考線），並即時推播至 Telegram Bot 或 Discord Webhook。
+          <h2 style="margin:0 0 0.45rem;font-size:1.05rem;">4. 雲端同步與通知（選配）</h2>
+          <p style="margin:0 0 0.6rem;color:var(--text-secondary);font-size:0.85rem;">
+            以下皆為選配，可直接在桌面版表單或 <code>backend/config.yaml</code> 中設定：
           </p>
-          <div class="code-block">
-            <button type="button" class="copy-code-btn">複製</button>
-            <pre><code># backend/config.yaml
-plugins:
-  notifier:
-    enabled: true
-    max_charts: 5
-    telegram:
-      enabled: true
-      bot_token: ""      # 環境變數 TW_RADAR_TG_BOT_TOKEN
-      chat_id: ""        # 環境變數 TW_RADAR_TG_CHAT_ID
-    discord:
-      enabled: true
-      webhook_url: ""    # 環境變數 TW_RADAR_DISCORD_WEBHOOK</code></pre>
-          </div>
-          <p style="margin:0.65rem 0 0;color:var(--text-muted);font-size:0.82rem;">
-            <strong>自訂分點爬蟲擴充：</strong>繼承 <code>backend/collectors/branch_collector.py</code> 中的 <code>BaseBranchCollector</code>，或將設定檔 <code>branch_collector.provider</code> 改為 <code>custom</code> 並指定內部端點，即可無縫替換內建 <code>MockBranchCollector</code>。
-          </p>
+          <ul style="margin:0;padding-left:1.2rem;color:var(--text-secondary);font-size:0.85rem;line-height:1.7;">
+            <li><strong>FinMind Token</strong>：可提升歷史查詢配額；若為贊助會員 Token，可開啟券商分點隔日沖分析。</li>
+            <li><strong>Cloudflare R2 / Google Apps Script（<code>gas/Code.gs</code>）</strong>：將每日報告同步到雲端，供網頁版從遠端讀取。</li>
+            <li><strong>Telegram / Discord</strong>：盤後自動繪製 K 線圖並推送摘要通知。</li>
+          </ul>
         </section>
       </div>
     </div>
   </main>
 
-  <footer>
-    TW-Stock-Radar Deployment Handbook • Cross-Platform Open Source Monorepo
-  </footer>
+  <footer>TW-Stock-Radar</footer>
 
   <script src="assets/app.js"></script>
 </body>
