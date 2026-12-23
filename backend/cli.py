@@ -45,12 +45,21 @@ def _render_daily_summary(res: dict) -> None:
     report = res.get("report", {})
     weather = report.get("meta", {}).get("market_weather", {})
     summary = report.get("paper_portfolio", {}).get("summary", {})
+    wl = report.get("water_level_panel", {})
     picks = report.get("picks", [])
+
+    wl_line = ""
+    if wl and wl.get("judgeable_count"):
+        wl_line = (
+            f"\n水位總燈：[bold]{wl.get('lit_count', 0)} / {wl.get('judgeable_count', 0)}[/bold] | "
+            f"加權指數：{wl.get('taiex_close', 0):,.0f}"
+        )
 
     console.print(
         Panel.fit(
             f"[bold cyan]TW-Stock-Radar 盤後報告[/bold cyan]  ({res.get('trade_date', '')})\n"
-            f"大盤環境：[bold]{weather.get('label', '')}[/bold] (允許水位 {weather.get('allowed_exposure_pct', 0)*100:.0f}%)\n"
+            f"大盤環境：[bold]{weather.get('label', '')}[/bold] (允許水位 {weather.get('allowed_exposure_pct', 0)*100:.0f}%)"
+            f"{wl_line}\n"
             f"模擬倉淨值：[bold green]{summary.get('total_equity', 0):,.0f} TWD[/bold green] | "
             f"可用現金：{summary.get('available_cash', 0):,.0f} | "
             f"持股水位：{summary.get('exposure_pct', 0)*100:.1f}%",
@@ -61,26 +70,32 @@ def _render_daily_summary(res: dict) -> None:
     table = Table(title=f"今日策略入選清單 ({len(picks)} 檔)")
     table.add_column("代號", style="bold yellow")
     table.add_column("名稱")
-    table.add_column("方向")
+    table.add_column("桶")
     table.add_column("策略")
     table.add_column("收盤價", justify="right")
     table.add_column("漲跌幅", justify="right")
-    table.add_column("隔日沖佔比", justify="right")
+    table.add_column("籌碼指標", justify="right")
     table.add_column("籌碼燈號")
+    table.add_column("決策標記")
 
     for p in picks:
         chip = p.get("chip_analysis", {})
         status = chip.get("status", "N/A")
         color = "green" if status == "HEALTHY" else ("yellow" if status == "CAUTION" else "red")
+        nd = chip.get("next_day_trader_ratio")
+        dt_r = float(chip.get("day_trade_ratio", 0.0) or 0.0) * 100.0
+        chip_metric = f"隔日沖 {float(nd)*100:.1f}%" if nd is not None else f"當沖 {dt_r:.1f}%"
+        tags = ", ".join(p.get("decision_tags", []) or []) or str(p.get("direction", ""))
         table.add_row(
             str(p["symbol"]),
             str(p["name"]),
-            str(p["direction"]),
+            str(p.get("bucket_label") or p.get("direction", "")),
             str(p["strategy_name"]),
-            f"{p['close_price']:.2f}",
-            f"{p['change_percent']:+.2f}%",
-            f"{chip.get('next_day_trader_ratio', 0)*100:.1f}%",
+            f"{float(p['close_price']):.2f}",
+            f"{float(p['change_percent']):+.2f}%",
+            chip_metric,
             f"[{color}]{status}[/{color}]",
+            tags,
         )
     console.print(table)
 
