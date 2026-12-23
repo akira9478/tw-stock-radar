@@ -1231,6 +1231,48 @@ tbody tr:last-child td {
   border-radius: 6px;
 }
 
+.chip-split-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+}
+
+@media (max-width: 640px) {
+  .chip-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.chip-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.42rem 0.55rem;
+}
+
+.chip-item .k {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.chip-item .v {
+  font-size: 0.83rem;
+  font-weight: 700;
+  margin-top: 0.1rem;
+}
+
+.chip-item .sub {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  margin-top: 0.08rem;
+}
+
+.chip-item.unconnected {
+  background: var(--surface-inset);
+  border-style: dashed;
+}
+
 .chip-meter {
   position: relative;
   height: 5px;

@@ -756,23 +756,51 @@
       const isExpanded = Boolean(expandedSymbols[rowKey]);
       const isLong = pick.direction !== "SHORT";
       const chip = pick.chip_analysis || {};
-      const chipStatus = chip.status || "CAUTION";
-      const chipTagCls = chipStatus === "HEALTHY" ? "tag-ok" : (chipStatus === "DANGER" ? "tag-danger" : "tag-warn");
-      const chipDotCls = chipStatus === "HEALTHY" ? "dot-ok" : (chipStatus === "DANGER" ? "dot-danger" : "dot-warn");
-      const chipLabel = chipStatus === "HEALTHY" ? "籌碼健康" : (chipStatus === "DANGER" ? "隔日沖警戒" : "籌碼留意");
-      const chipBarColor = chipStatus === "HEALTHY" ? "var(--ok)" : (chipStatus === "DANGER" ? "var(--danger)" : "var(--warn)");
+      const chipStatus = chip.status || "UNKNOWN";
+      const chipTagCls = chipStatus === "HEALTHY"
+        ? "tag-ok"
+        : (chipStatus === "DANGER" ? "tag-danger" : (chipStatus === "CAUTION" ? "tag-warn" : ""));
+      const chipDotCls = chipStatus === "HEALTHY"
+        ? "dot-ok"
+        : (chipStatus === "DANGER" ? "dot-danger" : (chipStatus === "CAUTION" ? "dot-warn" : "dot-accent"));
+      const chipLabel = chipStatus === "HEALTHY"
+        ? "籌碼健康"
+        : (chipStatus === "DANGER"
+          ? "隔日沖／當沖警戒"
+          : (chipStatus === "CAUTION"
+            ? "籌碼留意"
+            : (chipStatus === "NEUTRAL" ? "籌碼中性" : "無籌碼資料")));
+      const chipBarColor = chipStatus === "HEALTHY"
+        ? "var(--ok)"
+        : (chipStatus === "DANGER" ? "var(--danger)" : (chipStatus === "CAUTION" ? "var(--warn)" : "var(--text-dim)"));
 
       const hasBranchRatio = chip.next_day_trader_ratio !== null && chip.next_day_trader_ratio !== undefined;
+      const hasDtRatio = chip.day_trade_ratio !== null && chip.day_trade_ratio !== undefined && Number(chip.day_trade_ratio) > 0;
+      const hasInst = chip.institutional_net_lots !== null && chip.institutional_net_lots !== undefined;
+
       const ndRatio = hasBranchRatio ? Number(chip.next_day_trader_ratio) * 100 : null;
-      const dtRatio = Number(chip.day_trade_ratio || 0) * 100;
-      const barWidth = hasBranchRatio ? Math.min(100, (ndRatio / 30) * 100) : Math.min(100, (dtRatio / 80) * 100);
-      const barLimitLeft = hasBranchRatio ? 50 : 62.5;
-      const instLotsTxt = chip.institutional_net_lots != null
-        ? " / 法人 " + (Number(chip.institutional_net_lots) >= 0 ? "+" : "") + Number(chip.institutional_net_lots).toLocaleString() + "張"
-        : "";
-      const chipSummaryTxt = hasBranchRatio
-        ? "隔日沖 " + ndRatio.toFixed(1) + "%"
-        : "當沖 " + dtRatio.toFixed(1) + "%" + instLotsTxt;
+      const dtRatio = hasDtRatio ? Number(chip.day_trade_ratio) * 100 : null;
+
+      // Build separated 3-slot chip panel: (1) 三大法人, (2) 當沖佔比, (3) 券商分點隔日沖
+      const instValHtml = hasInst
+        ? '<div class="v num ' + pnlClass(chip.institutional_net_lots) + '">' + (Number(chip.institutional_net_lots) >= 0 ? "+" : "") + Number(chip.institutional_net_lots).toLocaleString() + ' 張</div>' +
+          (chip.foreign_net_lots != null || chip.trust_net_lots != null
+            ? '<div class="sub num">外 ' + (Number(chip.foreign_net_lots || 0) >= 0 ? "+" : "") + Number(chip.foreign_net_lots || 0) + ' / 投 ' + (Number(chip.trust_net_lots || 0) >= 0 ? "+" : "") + Number(chip.trust_net_lots || 0) + '</div>'
+            : '<div class="sub">交易所三大法人</div>')
+        : '<div class="v" style="color:var(--text-muted);">未取得</div><div class="sub">無今日法人資料</div>';
+
+      const dtValHtml = hasDtRatio
+        ? '<div class="v num" style="color:' + (dtRatio >= 50 ? 'var(--danger)' : (dtRatio >= 35 ? 'var(--warn)' : 'var(--text)')) + ';">' + dtRatio.toFixed(1) + '%</div><div class="sub">交易所當沖比</div>'
+        : '<div class="v" style="color:var(--text-muted);">未取得</div><div class="sub">無今日當沖資料</div>';
+
+      const branchValHtml = hasBranchRatio
+        ? '<div class="v num" style="color:' + (ndRatio >= 15 ? 'var(--danger)' : (ndRatio >= 9 ? 'var(--warn)' : 'var(--ok)')) + ';">' + ndRatio.toFixed(1) + '%</div>' +
+          '<div class="sub">' + (chip.data_source === "mock" ? "模擬分點" : "分點隔日沖佔比") + '</div>'
+        : '<div class="v" style="color:var(--text-muted);">未接入</div><div class="sub">需設定分點來源</div>';
+
+      const branchBarHtml = hasBranchRatio
+        ? '<div class="chip-meter" title="紅線標示 15% 隔日沖警戒上限"><div class="chip-meter-fill" style="width:' + Math.min(100, (ndRatio / 30) * 100).toFixed(1) + '%;background:' + chipBarColor + ';"></div><div class="chip-meter-limit" style="left:50%;"></div></div>'
+        : '';
 
       const refs = pick.reference_levels || {};
       const chg = Number(pick.change_percent || 0);
@@ -854,10 +882,14 @@
               '<div class="chip-box">' +
                 '<div style="display:flex;justify-content:space-between;align-items:center;font-size:0.78rem;gap:0.4rem;flex-wrap:wrap;">' +
                   '<span class="tag ' + chipTagCls + '"><span class="status-dot ' + chipDotCls + '"></span>' + chipLabel + '</span>' +
-                  '<span class="num" style="color:var(--text-secondary);">' + escapeHtml(chipSummaryTxt) + '</span>' +
+                  '<span style="font-size:0.74rem;color:var(--text-muted);">' + escapeHtml(chip.note || "") + '</span>' +
                 '</div>' +
-                '<div class="chip-meter"><div class="chip-meter-fill" style="width:' + barWidth.toFixed(1) + '%;background:' + chipBarColor + ';"></div><div class="chip-meter-limit" style="left:' + barLimitLeft + '%;"></div></div>' +
-                '<div style="font-size:0.76rem;color:var(--text-muted);">' + escapeHtml(chip.note || "") + '</div>' +
+                '<div class="chip-split-grid">' +
+                  '<div class="chip-item ' + (hasInst ? "" : "unconnected") + '"><div class="k">三大法人</div>' + instValHtml + '</div>' +
+                  '<div class="chip-item ' + (hasDtRatio ? "" : "unconnected") + '"><div class="k">當沖佔比</div>' + dtValHtml + '</div>' +
+                  '<div class="chip-item ' + (hasBranchRatio ? "" : "unconnected") + '"><div class="k">券商分點隔日沖</div>' + branchValHtml + '</div>' +
+                '</div>' +
+                branchBarHtml +
               '</div>' +
               '<div class="ref-ladder">' +
                 '<div class="ref-cell"><div class="k">突破／頸線</div><div class="v num">' + Number(refs.breakout_level || 0).toFixed(2) + '</div></div>' +

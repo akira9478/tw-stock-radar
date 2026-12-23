@@ -80,11 +80,20 @@ def _render_daily_summary(res: dict) -> None:
 
     for p in picks:
         chip = p.get("chip_analysis", {})
-        status = chip.get("status", "N/A")
-        color = "green" if status == "HEALTHY" else ("yellow" if status == "CAUTION" else "red")
+        status = chip.get("status", "UNKNOWN")
+        color = (
+            "green" if status == "HEALTHY"
+            else ("yellow" if status == "CAUTION"
+            else ("red" if status == "DANGER" else "dim"))
+        )
         nd = chip.get("next_day_trader_ratio")
-        dt_r = float(chip.get("day_trade_ratio", 0.0) or 0.0) * 100.0
-        chip_metric = f"隔日沖 {float(nd)*100:.1f}%" if nd is not None else f"當沖 {dt_r:.1f}%"
+        dt_val = chip.get("day_trade_ratio")
+        if nd is not None:
+            chip_metric = f"隔日沖 {float(nd)*100:.1f}%"
+        elif dt_val is not None:
+            chip_metric = f"當沖 {float(dt_val)*100:.1f}% / 分點未接"
+        else:
+            chip_metric = "無資料 / 分點未接"
         tags = ", ".join(p.get("decision_tags", []) or []) or str(p.get("direction", ""))
         table.add_row(
             str(p["symbol"]),

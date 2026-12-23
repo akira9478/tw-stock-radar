@@ -105,8 +105,7 @@ class NextDayLimitUpWatchStrategy(BaseStrategy):
         atr = float(latest.get("atr14", close_p * 0.04) or close_p * 0.04)
 
         reasons = [
-            f"今日強勢鎖漲停（漲幅 +{chg_pct:.1f}%），列入隔日沖開高倒貨監控清單",
-            "將進一步交叉比對券商分點隔日沖集中度，僅保留隔日沖高佔比標的",
+            f"今日強勢鎖漲停（漲幅 +{chg_pct:.1f}%），留意隔日開高震盪或獲利了結賣壓",
         ]
 
         return StrategySignal(

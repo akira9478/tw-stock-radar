@@ -22,6 +22,7 @@ TWSE_DAY_TRADE_URL = "https://openapi.twse.com.tw/v1/exchangeReport/TWTB4U"
 TPEX_DAILY_ALL_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes"
 TPEX_INST_URL = "https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading"
 TPEX_MARGIN_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_margin_balance"
+TPEX_DAY_TRADE_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_day_trading"
 
 
 def _to_float(val: Any, default: float = 0.0) -> float:
@@ -111,19 +112,23 @@ class MarketCollector:
             logger.exception("TAIEX index collection failed")
             stats["errors"].append(f"TAIEX: {exc}")
 
-        self._emit("market_sync", 64, "正在抓取三大法人每日買賣超...")
+        # Use actual latest trade_date fetched from exchange quotes (fixes midnight / non-trading-day mismatch)
+        actual_trade_date = self.db.get_latest_trade_date() or trade_date
+        stats["trade_date"] = actual_trade_date
+
+        self._emit("market_sync", 64, f"正在抓取 {actual_trade_date} 三大法人每日買賣超...")
         try:
-            inst_count = self._collect_twse_institutional(trade_date)
-            inst_count += self._collect_tpex_institutional(trade_date)
+            inst_count = self._collect_twse_institutional(actual_trade_date)
+            inst_count += self._collect_tpex_institutional(actual_trade_date)
             stats["institutional"] = inst_count
         except Exception as exc:
             logger.exception("Institutional collection failed")
             stats["errors"].append(f"Institutional: {exc}")
 
-        self._emit("market_sync", 82, "正在抓取融資融券與禁空/停券清單...")
+        self._emit("market_sync", 82, f"正在抓取 {actual_trade_date} 融資融券與禁空/停券清單...")
         try:
-            margin_count = self._collect_twse_margin(trade_date)
-            margin_count += self._collect_tpex_margin(trade_date)
+            margin_count = self._collect_twse_margin(actual_trade_date)
+            margin_count += self._collect_tpex_margin(actual_trade_date)
             stats["margin"] = margin_count
         except Exception as exc:
             logger.exception("Margin collection failed")
@@ -187,6 +192,22 @@ class MarketCollector:
 
     def _collect_tpex_daily(self, fallback_date: str, now_iso: str) -> int:
         payload = self.http.get_json(TPEX_DAILY_ALL_URL)
+        day_trade_map: Dict[str, int] = {}
+        try:
+            dt_payload = self.http.get_json(TPEX_DAY_TRADE_URL)
+            if isinstance(dt_payload, list):
+                for item in dt_payload:
+                    code = str(item.get("SecuritiesCompanyCode", "")).strip()
+                    if code:
+                        day_trade_map[code] = _to_int(
+                            item.get("DayTradingVolume")
+                            or item.get("TradingShares")
+                            or item.get("Volume")
+                            or 0
+                        )
+        except Exception as exc:
+            logger.warning("TPEx day-trade endpoint skipped: %s", exc)
+
         stocks_rows: List[Tuple[str, str, str, int, int, str]] = []
         price_rows: List[Tuple[str, str, float, float, float, float, int, float, float, int]] = []
 
@@ -210,7 +231,18 @@ class MarketCollector:
 
             stocks_rows.append((symbol, name, "TPEX", 0, 0, now_iso))
             price_rows.append(
-                (symbol, trade_date, open_p, high_p, low_p, close_p, volume, turnover, change_pct, 0)
+                (
+                    symbol,
+                    trade_date,
+                    open_p,
+                    high_p,
+                    low_p,
+                    close_p,
+                    volume,
+                    turnover,
+                    change_pct,
+                    day_trade_map.get(symbol, 0),
+                )
             )
 
         self.db.upsert_stocks(stocks_rows)

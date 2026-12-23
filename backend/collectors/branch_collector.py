@@ -80,24 +80,33 @@ class BranchRecord:
 
 @dataclass
 class ChipAnalysisResult:
-    """Computed chip structure metrics & transparent data-source attribution."""
+    """Computed chip structure metrics separated cleanly into Institutional / Day-Trade / Broker Branch."""
 
-    day_trade_ratio: float
-    next_day_trader_ratio: Optional[float]  # None when no real broker branch data source is available
-    status: str  # "HEALTHY", "CAUTION", "DANGER"
+    day_trade_ratio: Optional[float]  # None when exchange day-trade volume unavailable
+    next_day_trader_ratio: Optional[float]  # None when broker branch source is not connected
+    status: str  # "HEALTHY", "CAUTION", "DANGER", "NEUTRAL", "UNKNOWN"
     note: str
     data_source: str = "exchange_real"  # "finmind" | "custom" | "exchange_real" | "mock"
+    branch_connected: bool = False
     top_next_day_branches: List[str] = field(default_factory=list)
     institutional_net_lots: Optional[int] = None
+    foreign_net_lots: Optional[int] = None
+    trust_net_lots: Optional[int] = None
+    dealer_net_lots: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
-            "day_trade_ratio": round(self.day_trade_ratio, 4),
+            "day_trade_ratio": (
+                round(self.day_trade_ratio, 4)
+                if self.day_trade_ratio is not None
+                else None
+            ),
             "next_day_trader_ratio": (
                 round(self.next_day_trader_ratio, 4)
                 if self.next_day_trader_ratio is not None
                 else None
             ),
+            "branch_connected": self.branch_connected,
             "status": self.status,
             "note": self.note,
             "data_source": self.data_source,
@@ -106,6 +115,12 @@ class ChipAnalysisResult:
             payload["top_next_day_branches"] = self.top_next_day_branches[:5]
         if self.institutional_net_lots is not None:
             payload["institutional_net_lots"] = self.institutional_net_lots
+        if self.foreign_net_lots is not None:
+            payload["foreign_net_lots"] = self.foreign_net_lots
+        if self.trust_net_lots is not None:
+            payload["trust_net_lots"] = self.trust_net_lots
+        if self.dealer_net_lots is not None:
+            payload["dealer_net_lots"] = self.dealer_net_lots
         return payload
 
 
@@ -177,6 +192,9 @@ class BaseBranchCollector(abc.ABC):
 
         next_day_ratio = min(0.95, max(0.0, next_day_net_buy / non_day_trade_vol))
         inst_lots = int(round((foreign_net + trust_net + dealer_net) / 1000.0))
+        foreign_lots = int(round(int(foreign_net) / 1000.0))
+        trust_lots = int(round(int(trust_net) / 1000.0))
+        dealer_lots = int(round(int(dealer_net) / 1000.0))
 
         source_prefix = "[模擬分點] " if self.source_name == "mock" else ""
         if next_day_ratio >= 0.15:
@@ -199,8 +217,12 @@ class BaseBranchCollector(abc.ABC):
             status=status,
             note=note,
             data_source=self.source_name,
+            branch_connected=True,
             top_next_day_branches=flagged_branches,
             institutional_net_lots=inst_lots,
+            foreign_net_lots=foreign_lots,
+            trust_net_lots=trust_lots,
+            dealer_net_lots=dealer_lots,
         )
 
 
@@ -213,46 +235,52 @@ def _analyze_from_real_exchange_only(
     short_margin_ratio: float,
     fallback_note: str = "",
 ) -> ChipAnalysisResult:
-    """Honest chip tagging using strictly real TWSE/TPEx institutional flows & day-trade ratio."""
-    safe_vol = max(1, int(total_volume))
-    day_trade_ratio = min(0.95, max(0.0, int(day_trade_volume) / safe_vol))
-    inst_total = int(foreign_net) + int(trust_net) + int(dealer_net)
-    inst_lots = int(round(inst_total / 1000.0))
-    trust_lots = int(round(int(trust_net) / 1000.0))
-    foreign_lots = int(round(int(foreign_net) / 1000.0))
+    """Honest chip tagging using strictly real TWSE/TPEx institutional flows & day-trade ratio.
 
-    if day_trade_ratio >= 0.50:
+    Never labels missing/all-zero data as HEALTHY, and keeps unconnected broker-branch separate.
+    """
+    safe_vol = max(1, int(total_volume))
+    dt_vol = int(day_trade_volume)
+    has_dt = dt_vol > 0
+    day_trade_ratio: Optional[float] = min(0.95, max(0.0, dt_vol / safe_vol)) if has_dt else None
+    inst_total = int(foreign_net) + int(trust_net) + int(dealer_net)
+    has_inst = (foreign_net != 0) or (trust_net != 0) or (dealer_net != 0)
+    inst_lots = int(round(inst_total / 1000.0)) if has_inst else None
+    trust_lots = int(round(int(trust_net) / 1000.0)) if has_inst else None
+    foreign_lots = int(round(int(foreign_net) / 1000.0)) if has_inst else None
+    dealer_lots = int(round(int(dealer_net) / 1000.0)) if has_inst else None
+
+    if not has_dt and not has_inst:
+        status = "UNKNOWN"
+        base_note = "今日尚無三大法人或當沖明細資料"
+    elif day_trade_ratio is not None and day_trade_ratio >= 0.50:
         status = "DANGER"
-        base_note = (
-            f"真實當沖佔比偏高 ({day_trade_ratio * 100:.1f}%)，三大法人合計 {inst_lots:+,} 張"
-            "（未接分點資料源，僅依證交所真實籌碼標示）"
-        )
-    elif inst_total > 0 and day_trade_ratio < 0.35:
+        base_note = f"當沖佔比偏高 ({day_trade_ratio * 100:.1f}%)"
+    elif has_inst and inst_total > 0 and (day_trade_ratio is None or day_trade_ratio < 0.35):
         status = "HEALTHY"
-        base_note = (
-            f"三大法人合計買超 {inst_lots:+,} 張（外資 {foreign_lots:+,} / 投信 {trust_lots:+,}），"
-            f"真實當沖比 {day_trade_ratio * 100:.1f}%，籌碼偏向波段承接"
-        )
-    elif inst_total < 0 and day_trade_ratio >= 0.35:
+        base_note = f"三大法人買超 {inst_lots:+,} 張，籌碼偏向波段承接"
+    elif has_inst and inst_total < 0 and (day_trade_ratio is not None and day_trade_ratio >= 0.35):
         status = "CAUTION"
-        base_note = (
-            f"三大法人轉賣 {inst_lots:+,} 張且當沖比 {day_trade_ratio * 100:.1f}%，短線籌碼略為凌亂"
-        )
+        base_note = f"三大法人賣超 {inst_lots:+,} 張且當沖比偏高 ({day_trade_ratio * 100:.1f}%)"
+    elif day_trade_ratio is not None and day_trade_ratio >= 0.35:
+        status = "CAUTION"
+        base_note = f"當沖比偏高 ({day_trade_ratio * 100:.1f}%)"
     else:
-        status = "CAUTION" if day_trade_ratio >= 0.35 else "HEALTHY"
-        base_note = (
-            f"三大法人合計 {inst_lots:+,} 張（外資 {foreign_lots:+,} / 投信 {trust_lots:+,}），"
-            f"當沖比 {day_trade_ratio * 100:.1f}%（若需隔日沖分點佔比，請於設定填入分點來源）"
-        )
+        status = "NEUTRAL"
+        base_note = "法人與當沖結構中性"
 
     full_note = f"{fallback_note}{base_note}" if fallback_note else base_note
     return ChipAnalysisResult(
-        day_trade_ratio=round(day_trade_ratio, 4),
+        day_trade_ratio=round(day_trade_ratio, 4) if day_trade_ratio is not None else None,
         next_day_trader_ratio=None,
         status=status,
         note=full_note,
         data_source="exchange_real",
+        branch_connected=False,
         institutional_net_lots=inst_lots,
+        foreign_net_lots=foreign_lots,
+        trust_net_lots=trust_lots,
+        dealer_net_lots=dealer_lots,
     )
 
 

@@ -170,8 +170,9 @@ class StrategyRunner:
                         f"分點監控確認隔日沖主力佔比達 {chip.next_day_trader_ratio * 100:.1f}%，隔日開高回落機率升高"
                     )
                 else:
+                    signal.strategy_name = "漲停鎖死觀察（未接分點）"
                     signal.reasons.append(
-                        "今日強勢鎖漲停（尚未啟用分點資料源，建議於盤後自行複核隔日沖主力動向）"
+                        "尚未設定券商分點來源，無法確認是否為隔日沖主力鎖單，僅依漲停幅標記供觀察"
                     )
                 final_picks.append(signal)
                 seen_symbol_dir.add(key)
