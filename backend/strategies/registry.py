@@ -7,14 +7,27 @@ from typing import Any, Callable, Dict, List, Optional, Type
 
 from collectors.branch_collector import BaseBranchCollector, build_branch_collector
 from database import RadarDatabase
-from .base import BaseStrategy, GlobalFilter, StrategySignal, compute_indicators
+from .base import (
+    BaseStrategy,
+    GlobalFilter,
+    StrategySignal,
+    build_technical_snapshot,
+    compute_indicators,
+)
 from .long_strategies import (
     BollingerSqueezeStrategy,
+    MAConvergenceBreakoutStrategy,
+    MacdKdTurnLongStrategy,
     MomentumBreakoutStrategy,
     PullbackMAStrategy,
     TrustBuySafeStrategy,
 )
-from .short_strategies import BreakdownVolumeStrategy, NextDayLimitUpWatchStrategy
+from .short_strategies import (
+    BearMA20RejectionStrategy,
+    BreakdownVolumeStrategy,
+    FailedBreakoutShortStrategy,
+    NextDayLimitUpWatchStrategy,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +36,15 @@ STRATEGY_CLASSES: Dict[str, Type[BaseStrategy]] = {
     "trust_buy_safe": TrustBuySafeStrategy,
     "pullback_ma": PullbackMAStrategy,
     "bollinger_squeeze": BollingerSqueezeStrategy,
+    "ma_convergence_breakout": MAConvergenceBreakoutStrategy,
+    "macd_kd_turn_long": MacdKdTurnLongStrategy,
     "breakdown_volume": BreakdownVolumeStrategy,
+    "bear_ma20_rejection": BearMA20RejectionStrategy,
+    "failed_breakout_short": FailedBreakoutShortStrategy,
     "next_day_limit_up_watch": NextDayLimitUpWatchStrategy,
 }
+
+DEFAULT_DISABLED_STRATEGIES = {"next_day_limit_up_watch"}
 
 
 class StrategyRunner:
@@ -61,7 +80,11 @@ class StrategyRunner:
         strat_cfg = self.cfg.get("strategies", {})
         enabled: List[BaseStrategy] = []
         for sid, cls in STRATEGY_CLASSES.items():
-            params = strat_cfg.get(sid, {})
+            raw_params = strat_cfg.get(sid)
+            if raw_params is None:
+                params = {"enabled": False} if sid in DEFAULT_DISABLED_STRATEGIES else {"enabled": True}
+            else:
+                params = dict(raw_params)
             instance = cls(params=params)
             if instance.enabled:
                 enabled.append(instance)
@@ -101,26 +124,60 @@ class StrategyRunner:
                 "short_margin_ratio": float(latest.get("short_margin_ratio", 0.0) or 0.0),
             }
 
+            tech_snap: Optional[Dict[str, Any]] = None
+            kline_cache: Optional[List[List[Any]]] = None
+
             for strategy in self.strategies:
                 signal = strategy.evaluate(symbol, str(meta["name"]), enriched)
                 if signal is not None:
+                    if tech_snap is None:
+                        tech_snap = build_technical_snapshot(enriched)
+                    if kline_cache is None:
+                        tail_df = enriched.tail(60)
+                        kline_cache = [
+                            [
+                                str(r["trade_date"]),
+                                round(float(r["open"]), 2),
+                                round(float(r["high"]), 2),
+                                round(float(r["low"]), 2),
+                                round(float(r["close"]), 2),
+                                int(r["volume"]),
+                            ]
+                            for _, r in tail_df.iterrows()
+                        ]
                     signal.market = str(meta.get("market", "TWSE"))
                     signal.avg_turnover_5 = float(latest.get("avg_turnover_5", 0.0) or 0.0)
+                    signal.technical_snapshot = dict(tech_snap)
+                    signal.kline = kline_cache
                     if win_rates and strategy.strategy_id in win_rates:
                         signal.backtest_win_rate = float(win_rates[strategy.strategy_id])
-                    # Attach compact last 60 trading days OHLCV for instant frontend K-line chart rendering
-                    tail_df = enriched.tail(60)
-                    signal.kline = [
-                        [
-                            str(r["trade_date"]),
-                            round(float(r["open"]), 2),
-                            round(float(r["high"]), 2),
-                            round(float(r["low"]), 2),
-                            round(float(r["close"]), 2),
-                            int(r["volume"]),
-                        ]
-                        for _, r in tail_df.iterrows()
-                    ]
+                    # Enrich plain-language reasons with K-bar & pure price-volume technical summary
+                    candle_note = str(tech_snap.get("candle_note") or "")
+                    if candle_note:
+                        signal.reasons.append(
+                            f"K 棒型態【{tech_snap.get('candle_pattern', 'K棒')}】：{candle_note}"
+                        )
+                    summary_parts: List[str] = []
+                    if tech_snap.get("ma_alignment"):
+                        bias_v = tech_snap.get("bias_ma20_pct")
+                        bias_txt = f"（月線乖離 {bias_v:+.1f}%）" if bias_v is not None else ""
+                        summary_parts.append(f"均線{tech_snap['ma_alignment']}{bias_txt}")
+                    if tech_snap.get("rsi14") is not None:
+                        summary_parts.append(f"RSI14 {tech_snap['rsi14']:.1f}")
+                    if tech_snap.get("kd_status") and tech_snap.get("kd_k") is not None:
+                        summary_parts.append(f"KD {tech_snap['kd_status']} (K={tech_snap['kd_k']:.0f})")
+                    if tech_snap.get("macd_status"):
+                        summary_parts.append(f"MACD {tech_snap['macd_status']}")
+                    if summary_parts:
+                        signal.reasons.append("技術面快讀：" + "、".join(summary_parts))
+                    if (
+                        signal.direction == "LONG"
+                        and tech_snap.get("bias_ma20_pct") is not None
+                        and float(tech_snap["bias_ma20_pct"]) >= 12.0
+                    ):
+                        signal.reasons.append(
+                            f"乖離提醒：收盤距月線已達 +{float(tech_snap['bias_ma20_pct']):.1f}%，短線追價宜嚴控部位或等回測"
+                        )
                     preliminary.append((signal, chip_ctx))
 
         # Evaluate primary strategies before limit-up watch so limit-up warnings merge into
@@ -202,8 +259,31 @@ class StrategyRunner:
                         )
                 continue
 
-            # Strict one-row-per-symbol deduplication so the same ticker never shows both LONG and SHORT
+            # Strict one-row-per-symbol deduplication, BUT merge same-direction multi-strategy resonance
+            # so the user clearly sees how many & which conditions triggered for this stock!
             if signal.symbol in seen_symbols:
+                existing = picked_by_symbol.get(signal.symbol)
+                if existing is not None and existing.direction == signal.direction:
+                    existing_ids = {m["strategy_id"] for m in existing.matched_strategies}
+                    if signal.strategy_id not in existing_ids:
+                        existing.matched_strategies.append(
+                            {
+                                "strategy_id": signal.strategy_id,
+                                "strategy_name": signal.strategy_name,
+                                "category": signal.strategy_category,
+                                "score": round(float(signal.score), 2),
+                            }
+                        )
+                        existing.score = round(float(existing.score) + 0.5, 2)
+                        existing_labels = {r.get("label") for r in existing.trigger_rules}
+                        for rule in signal.trigger_rules:
+                            if rule.get("label") not in existing_labels:
+                                existing.trigger_rules.append(rule)
+                                existing_labels.add(rule.get("label"))
+                        if signal.reasons:
+                            existing.reasons.append(
+                                f"多條件共振【{signal.strategy_name}／{signal.strategy_category}】：{signal.reasons[0]}"
+                            )
                 continue
 
             # Standard long/short strategies:
@@ -239,6 +319,14 @@ class StrategyRunner:
                 )
                 continue
 
+            signal.matched_strategies = [
+                {
+                    "strategy_id": signal.strategy_id,
+                    "strategy_name": signal.strategy_name,
+                    "category": signal.strategy_category,
+                    "score": round(float(signal.score), 2),
+                }
+            ]
             final_picks.append(signal)
             seen_symbols.add(signal.symbol)
             picked_by_symbol[signal.symbol] = signal

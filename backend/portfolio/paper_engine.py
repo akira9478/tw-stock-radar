@@ -665,7 +665,7 @@ class PaperPortfolioEngine:
             eq_weight = round(mv / total_equity_val, 4) if total_equity_val > 0 else 0.0
 
             b_code = str(r_dict.get("bucket") or "momentum")
-            if b_code == "momentum" and str(r_dict.get("strategy_id", "")) in ("pullback_ma", "trust_buy_safe"):
+            if b_code == "momentum" and str(r_dict.get("strategy_id", "")) in ("pullback_ma", "trust_buy_safe", "macd_kd_turn_long"):
                 b_code = "dip"
             bucket_counts[b_code] = bucket_counts.get(b_code, 0) + 1
 
@@ -695,7 +695,7 @@ class PaperPortfolioEngine:
         for r in pending_rows:
             r_dict = dict(r)
             pb_code = str(r_dict.get("bucket") or "momentum")
-            if pb_code == "momentum" and str(r_dict.get("strategy_id", "")) in ("pullback_ma", "trust_buy_safe"):
+            if pb_code == "momentum" and str(r_dict.get("strategy_id", "")) in ("pullback_ma", "trust_buy_safe", "macd_kd_turn_long"):
                 pb_code = "dip"
             pending_orders.append(
                 {

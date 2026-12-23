@@ -63,6 +63,21 @@
     const reasonsText = (pick.reasons || []).map(function (r, idx) {
       return (idx + 1) + ". " + r;
     }).join("\n");
+    const rulesText = (pick.trigger_rules || []).map(function (tr) {
+      return "  * " + tr.label + "：實際 " + tr.actual + "（門檻 " + tr.threshold + "）";
+    }).join("\n");
+    const matchedNames = (pick.matched_strategies || []).map(function (ms) {
+      return ms.strategy_name + (ms.category ? "（" + ms.category + "）" : "");
+    }).join("、");
+    const ts = pick.technical_snapshot || {};
+    const techLine = ts.ma_alignment
+      ? ("均線" + ts.ma_alignment + " / 月線乖離 " + (ts.bias_ma20_pct != null ? ts.bias_ma20_pct + "%" : "—") +
+        " / 量比 " + (ts.vol_ratio_5 != null ? ts.vol_ratio_5 + "x" : "—") +
+        " / RSI14 " + (ts.rsi14 != null ? ts.rsi14 : "—") +
+        " / KD " + (ts.kd_status || "—") +
+        " / MACD " + (ts.macd_status || "—") +
+        " / K棒 " + (ts.candle_pattern || "—"))
+      : "";
 
     return [
       "請根據以下台股盤後客觀數據，協助整理交易前複盤重點與風險檢查（僅供研究參考）：",
@@ -73,9 +88,11 @@
       "",
       "【標的與策略】",
       "- 標的：" + pick.symbol + " " + pick.name,
-      "- 方向／策略：" + (pick.direction === "SHORT" ? "空方" : "多方") + " / " + pick.strategy_name,
+      "- 方向／符合策略（" + (pick.matched_count || 1) + " 項）：" + (pick.direction === "SHORT" ? "空方" : "多方") + " / " + (matchedNames || pick.strategy_name),
       "- 收盤價：" + pick.close_price + " 元 (" + (Number(pick.change_percent) >= 0 ? "+" : "") + pick.change_percent + "%)",
       "- 歷史勝率參考：" + (Number(pick.backtest_win_rate || 0) * 100).toFixed(1) + "%",
+      techLine ? ("- 純價量技術快讀：" + techLine) : "",
+      rulesText ? ("- 程式觸發條件明細：\n" + rulesText) : "",
       "- 入選理由：",
       reasonsText || "（無）",
       "",
@@ -898,6 +915,68 @@
 
       const bLabel = pick.bucket_label || (pick.direction === "SHORT" ? "空方" : "動能");
       const bCls = bLabel === "低買" ? "tag-accent" : (bLabel === "空方" ? "tag-short" : "tag-long");
+      const stratCatFallback = {
+        momentum_breakout: "價量突破",
+        bollinger_squeeze: "波動突破",
+        ma_convergence_breakout: "均線糾結",
+        pullback_ma: "均線趨勢",
+        macd_kd_turn_long: "指標共振",
+        trust_buy_safe: "法人籌碼",
+        breakdown_volume: "破線轉弱",
+        bear_ma20_rejection: "均線反壓",
+        failed_breakout_short: "假突破轉弱",
+        next_day_limit_up_watch: "分點警戒"
+      };
+      const stratCat = pick.strategy_category || stratCatFallback[pick.strategy_id] || "";
+      const matchedList = Array.isArray(pick.matched_strategies) && pick.matched_strategies.length
+        ? pick.matched_strategies
+        : [{ strategy_id: pick.strategy_id, strategy_name: pick.strategy_name, category: stratCat }];
+      const matchedCount = Number(pick.matched_count || matchedList.length || 1);
+      const multiMatchBadge = matchedCount >= 2
+        ? '<span class="tag tag-accent num" title="同時觸發多個同向策略條件">符合 ' + matchedCount + ' 項條件</span>'
+        : '';
+
+      const triggerRules = Array.isArray(pick.trigger_rules) ? pick.trigger_rules : [];
+      const triggerBoxHtml =
+        '<div class="trigger-box">' +
+          '<div class="trigger-head">' +
+            '<span style="font-size:0.75rem;font-weight:700;color:var(--text);">觸發條件拆解（符合 ' + matchedCount + ' 項策略）</span>' +
+            '<div style="display:flex;gap:0.3rem;flex-wrap:wrap;">' +
+              matchedList.map(function (ms) {
+                const c = ms.category || stratCatFallback[ms.strategy_id] || "";
+                return '<span class="tag">' + escapeHtml(ms.strategy_name) + (c ? ' · ' + escapeHtml(c) : '') + '</span>';
+              }).join("") +
+            '</div>' +
+          '</div>' +
+          (triggerRules.length
+            ? '<div class="trigger-rules-list">' +
+                triggerRules.map(function (tr) {
+                  return '<div class="trigger-rule-item">' +
+                    '<div class="rk"><span class="status-dot dot-ok"></span>' + escapeHtml(tr.label || "") + '</div>' +
+                    '<div class="rv num">' + escapeHtml(tr.actual || "—") + '</div>' +
+                    '<div class="rt">門檻：' + escapeHtml(tr.threshold || "") + '</div>' +
+                  '</div>';
+                }).join("") +
+              '</div>'
+            : '<div style="font-size:0.76rem;color:var(--text-muted);">新版重新執行選股後，此區將列出每個觸發指標的實際數值與門檻。</div>') +
+        '</div>';
+
+      const ts = pick.technical_snapshot || null;
+      const techSnapHtml = ts
+        ? '<div class="tech-snap-grid">' +
+            '<div class="tech-snap-cell"><div class="k">均線結構</div><div class="v">' + escapeHtml(ts.ma_alignment || "—") + '</div></div>' +
+            '<div class="tech-snap-cell"><div class="k">月線乖離</div><div class="v num ' + (ts.bias_ma20_pct != null ? pnlClass(ts.bias_ma20_pct) : "") + '">' + (ts.bias_ma20_pct != null ? ((ts.bias_ma20_pct >= 0 ? "+" : "") + Number(ts.bias_ma20_pct).toFixed(1) + "%") : "—") + '</div></div>' +
+            '<div class="tech-snap-cell"><div class="k">5 日量比</div><div class="v num">' + (ts.vol_ratio_5 != null ? (Number(ts.vol_ratio_5).toFixed(2) + "x") : "—") + '</div></div>' +
+            '<div class="tech-snap-cell"><div class="k">RSI (14)</div><div class="v num">' + (ts.rsi14 != null ? Number(ts.rsi14).toFixed(1) : "—") + '</div></div>' +
+            '<div class="tech-snap-cell"><div class="k">KD (9,3,3)</div><div class="v">' + escapeHtml(ts.kd_status || "—") + (ts.kd_k != null ? (' <span class="num" style="font-weight:500;color:var(--text-muted);">' + Number(ts.kd_k).toFixed(0) + '</span>') : '') + '</div></div>' +
+            '<div class="tech-snap-cell"><div class="k">MACD / K 棒</div><div class="v">' + escapeHtml(ts.macd_status || "—") + (ts.candle_pattern ? (' · ' + escapeHtml(ts.candle_pattern)) : '') + '</div></div>' +
+          '</div>'
+        : '';
+
+      const refLabels = isLong
+        ? { k1: "突破／壓力", k2: "MA20 支撐", k3: "ATR 停損參考" }
+        : { k1: "跌破／壓力", k2: "MA20 反壓", k3: "ATR 止損參考" };
+
       const dTags = Array.isArray(pick.decision_tags) && pick.decision_tags.length ? pick.decision_tags : [];
       const dTagsHtml = dTags.map(function (t) {
         const cls = t === "可進場" ? "tag-ok" : (t.indexOf("已滿") >= 0 || t.indexOf("警示") >= 0 ? "tag-warn" : "");
@@ -918,8 +997,10 @@
               '<strong style="font-size:0.95rem;">' + escapeHtml(pick.symbol) + ' ' + escapeHtml(pick.name) + '</strong>' +
               poeBadgeHtml +
             '</div>' +
-            '<div class="pick-col-strat" style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">' +
+            '<div class="pick-col-strat" style="display:flex;align-items:center;gap:0.32rem;flex-wrap:wrap;">' +
+              (stratCat ? '<span class="tag tag-cat">' + escapeHtml(stratCat) + '</span>' : '') +
               '<span class="tag">' + escapeHtml(pick.strategy_name) + '</span>' +
+              multiMatchBadge +
               (pick.sort_key_display ? '<span class="num" style="font-size:0.74rem;color:var(--text-muted);">' + escapeHtml(pick.sort_key_display) + '</span>' : '') +
             '</div>' +
             '<div class="num" style="white-space:nowrap;">' +
@@ -939,9 +1020,11 @@
 
           '<div class="pick-detail ' + (isExpanded ? "" : "hidden") + '">' +
             '<div>' + klineHtml + '</div>' +
-            '<div style="display:flex;flex-direction:column;gap:0.75rem;">' +
+            '<div style="display:flex;flex-direction:column;gap:0.7rem;">' +
+              triggerBoxHtml +
+              techSnapHtml +
               '<div>' +
-                '<div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-bottom:0.25rem;">入選理由（歷史勝率 ' + (Number(pick.backtest_win_rate || 0) * 100).toFixed(0) + '%）</div>' +
+                '<div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-bottom:0.25rem;">白話入選說明（歷史勝率 ' + (Number(pick.backtest_win_rate || 0) * 100).toFixed(0) + '%）</div>' +
                 '<ul class="reason-list">' + reasonsHtml + '</ul>' +
               '</div>' +
               '<div class="chip-box">' +
@@ -957,9 +1040,9 @@
                 branchBarHtml +
               '</div>' +
               '<div class="ref-ladder">' +
-                '<div class="ref-cell"><div class="k">突破／頸線</div><div class="v num">' + Number(refs.breakout_level || 0).toFixed(2) + '</div></div>' +
-                '<div class="ref-cell"><div class="k">MA20 支撐</div><div class="v num">' + Number(refs.support_ma20 || 0).toFixed(2) + '</div></div>' +
-                '<div class="ref-cell"><div class="k">ATR 風險線</div><div class="v num text-down">' + Number(refs.atr_risk_level || 0).toFixed(2) + '</div></div>' +
+                '<div class="ref-cell"><div class="k">' + refLabels.k1 + '</div><div class="v num">' + Number(refs.breakout_level || 0).toFixed(2) + '</div></div>' +
+                '<div class="ref-cell"><div class="k">' + refLabels.k2 + '</div><div class="v num">' + Number(refs.support_ma20 || 0).toFixed(2) + '</div></div>' +
+                '<div class="ref-cell"><div class="k">' + refLabels.k3 + '</div><div class="v num text-down">' + Number(refs.atr_risk_level || 0).toFixed(2) + '</div></div>' +
               '</div>' +
               '<div style="display:flex;flex-wrap:wrap;gap:0.4rem;padding-top:0.2rem;">' +
                 '<button type="button" class="btn btn-primary btn-sm btn-copy-ai" data-pick-idx="' + idx + '">' + icons.copy + ' 複製提示詞</button>' +
@@ -1215,11 +1298,19 @@
       const parts = fullPath.split(".");
       const leafKey = parts.pop();
       const target = sectionEndLine[parts.join(".")];
+      const spec = updates[fullPath];
       if (target) {
-        const spec = updates[fullPath];
         insertions.push({
           idx: target.lineIdx + 1,
           text: " ".repeat(target.childIndent) + leafKey + ": " + formatYamlValue(spec.value, spec.type)
+        });
+      } else if (parts.length === 2 && sectionEndLine[parts[0]]) {
+        const gp = sectionEndLine[parts[0]];
+        const subIndent = " ".repeat(gp.childIndent);
+        const leafIndent = " ".repeat(gp.childIndent + 2);
+        insertions.push({
+          idx: gp.lineIdx + 1,
+          text: subIndent + parts[1] + ":\n" + leafIndent + leafKey + ": " + formatYamlValue(spec.value, spec.type)
         });
       }
     });
@@ -1252,8 +1343,12 @@
     setChk("cfg-st-trust", m["strategies.trust_buy_safe.enabled"] !== false);
     setChk("cfg-st-pullback", m["strategies.pullback_ma.enabled"] !== false);
     setChk("cfg-st-bb", m["strategies.bollinger_squeeze.enabled"] !== false);
+    setChk("cfg-st-convergence", m["strategies.ma_convergence_breakout.enabled"] !== false);
+    setChk("cfg-st-macdkd", m["strategies.macd_kd_turn_long.enabled"] !== false);
     setChk("cfg-st-breakdown", m["strategies.breakdown_volume.enabled"] !== false);
-    setChk("cfg-st-limitup", m["strategies.next_day_limit_up_watch.enabled"] !== false);
+    setChk("cfg-st-bearma", m["strategies.bear_ma20_rejection.enabled"] !== false);
+    setChk("cfg-st-failedbo", m["strategies.failed_breakout_short.enabled"] !== false);
+    setChk("cfg-st-limitup", m["strategies.next_day_limit_up_watch.enabled"] === true);
 
     setChk("cfg-r2-enabled", Boolean(m["exporters.cloudflare_r2.enabled"]));
     setVal("cfg-r2-account", m["exporters.cloudflare_r2.account_id"] || "");
@@ -1298,7 +1393,11 @@
       "strategies.trust_buy_safe.enabled": { value: chk("cfg-st-trust"), type: "bool" },
       "strategies.pullback_ma.enabled": { value: chk("cfg-st-pullback"), type: "bool" },
       "strategies.bollinger_squeeze.enabled": { value: chk("cfg-st-bb"), type: "bool" },
+      "strategies.ma_convergence_breakout.enabled": { value: chk("cfg-st-convergence"), type: "bool" },
+      "strategies.macd_kd_turn_long.enabled": { value: chk("cfg-st-macdkd"), type: "bool" },
       "strategies.breakdown_volume.enabled": { value: chk("cfg-st-breakdown"), type: "bool" },
+      "strategies.bear_ma20_rejection.enabled": { value: chk("cfg-st-bearma"), type: "bool" },
+      "strategies.failed_breakout_short.enabled": { value: chk("cfg-st-failedbo"), type: "bool" },
       "strategies.next_day_limit_up_watch.enabled": { value: chk("cfg-st-limitup"), type: "bool" },
       "exporters.cloudflare_r2.enabled": { value: chk("cfg-r2-enabled"), type: "bool" },
       "exporters.cloudflare_r2.account_id": { value: val("cfg-r2-account").trim(), type: "string" },

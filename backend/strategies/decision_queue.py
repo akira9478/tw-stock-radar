@@ -9,9 +9,13 @@ from strategies.base import MarketWeather, StrategySignal
 STRATEGY_BUCKET_MAP: Dict[str, str] = {
     "momentum_breakout": "momentum",
     "bollinger_squeeze": "momentum",
+    "ma_convergence_breakout": "momentum",
     "pullback_ma": "dip",
     "trust_buy_safe": "dip",
+    "macd_kd_turn_long": "dip",
     "breakdown_volume": "short",
+    "bear_ma20_rejection": "short",
+    "failed_breakout_short": "short",
     "next_day_limit_up_watch": "short",
 }
 

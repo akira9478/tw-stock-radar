@@ -79,14 +79,32 @@ strategies:
     bb_std: 2.0
     max_bandwidth: 0.12
     volume_multiplier: 1.5
+  ma_convergence_breakout:
+    enabled: true
+    max_ma_spread_pct: 0.06        # MA5/10/20/60 糾結寬度 <= 6%
+    volume_multiplier: 1.5
+    min_change_pct: 1.8
+  macd_kd_turn_long:
+    enabled: true
+    max_k_value: 75.0
+    volume_multiplier: 1.1
   breakdown_volume:
     enabled: true
     ma_window: 20
     ma_quarter: 60
     volume_multiplier: 1.5
     max_short_margin_ratio: 0.25   # 避開高券資比軋空風險
-  next_day_limit_up_watch:
+  bear_ma20_rejection:
     enabled: true
+    rejection_tolerance_pct: 0.025 # 反彈觸及月線 ±2.5% 內遇壓收黑
+    max_short_margin_ratio: 0.25
+  failed_breakout_short:
+    enabled: true
+    volume_multiplier: 1.4
+    min_drop_pct: 3.0              # 假突破後爆量長黑跌幅 >= 3%
+    max_short_margin_ratio: 0.25
+  next_day_limit_up_watch:
+    enabled: false                 # 需接入券商分點確認隔日沖佔比再開啟
     min_next_day_trader_ratio: 0.18
     limit_up_threshold_pct: 9.2
 

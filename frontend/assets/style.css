@@ -1614,6 +1614,91 @@ pre code {
   line-height: 1.6;
 }
 
+/* ---------- Trigger Rules Breakdown & Technical Quick-Read ---------- */
+.trigger-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.65rem 0.8rem;
+}
+
+.trigger-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.trigger-rules-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 0.4rem;
+}
+
+.trigger-rule-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.42rem 0.58rem;
+  font-size: 0.76rem;
+}
+
+.trigger-rule-item .rk {
+  color: var(--text-muted);
+  font-size: 0.71rem;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.trigger-rule-item .rv {
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 0.14rem;
+  font-size: 0.82rem;
+}
+
+.trigger-rule-item .rt {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  margin-top: 0.08rem;
+}
+
+.tech-snap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 0.4rem;
+}
+
+.tech-snap-cell {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.4rem 0.55rem;
+}
+
+.tech-snap-cell .k {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.tech-snap-cell .v {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 0.1rem;
+}
+
+.tag-cat {
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
 .hidden {
   display: none !important;
 }
