@@ -548,8 +548,10 @@
   function renderPaperPortfolio(pp, weather) {
     const s = pp.summary || {};
     const openList = pp.open_positions || [];
+    const pendingList = pp.pending_orders || [];
     const closedList = pp.closed_trades || [];
     const skipList = pp.skipped_logs || [];
+    const dq = currentReport && currentReport.decision_queue;
 
     const totalEq = Number(s.total_equity || 0);
     const cashVal = Number(s.available_cash || 0);
@@ -568,17 +570,23 @@
     const compParts = [];
     if (bCounts.momentum) compParts.push("動能 " + bCounts.momentum);
     if (bCounts.dip) compParts.push("低買 " + bCounts.dip);
-    const compText = compParts.length ? compParts.join(" · ") : "空手";
+    const compText = compParts.length
+      ? compParts.join(" · ")
+      : (pendingList.length ? ("空手 · " + pendingList.length + " 筆待成交") : "空手");
 
     const nearStopCnt = s.near_stop_count != null ? Number(s.near_stop_count) : openList.filter(function (p) {
       const d = p.dist_to_stop_pct != null ? Number(p.dist_to_stop_pct) : (p.stop_loss_price > 0 ? (p.current_price - p.stop_loss_price) / p.stop_loss_price : 1);
       return d <= 0.03;
     }).length;
 
+    const mvSubTxt = openList.length > 0
+      ? (openList.length + " 檔 · 佔權益 " + (mvPct * 100).toFixed(0) + "%")
+      : (pendingList.length > 0 ? ("T+1 排隊 " + pendingList.length + " 筆") : "0 檔 · 佔權益 0%");
+
     document.getElementById("portfolio-kpis").innerHTML =
       '<div class="kpi-cell"><div class="kpi-label">總權益</div><div class="kpi-val num">' + formatWan(totalEq) + '</div><div class="kpi-sub">已實現 ' + formatSignedTwd(s.realized_pnl) + '</div></div>' +
       '<div class="kpi-cell"><div class="kpi-label">現金</div><div class="kpi-val num">' + formatWan(cashVal) + '</div><div class="kpi-sub">佔權益 ' + (cashPct * 100).toFixed(0) + '%</div></div>' +
-      '<div class="kpi-cell"><div class="kpi-label">市值</div><div class="kpi-val num">' + formatWan(mvVal) + '</div><div class="kpi-sub">' + openList.length + ' 檔 · 佔權益 ' + (mvPct * 100).toFixed(0) + '%</div></div>' +
+      '<div class="kpi-cell"><div class="kpi-label">市值</div><div class="kpi-val num">' + formatWan(mvVal) + '</div><div class="kpi-sub">' + escapeHtml(mvSubTxt) + '</div></div>' +
       '<div class="kpi-cell"><div class="kpi-label">回撤</div><div class="kpi-val num ' + (ddPct < -0.05 ? 'text-down' : '') + '">' + (ddPct * 100).toFixed(1) + '%</div><div class="kpi-sub">相對高點淨值</div></div>' +
       '<div class="kpi-cell"><div class="kpi-label">槓桿</div><div class="kpi-val num">' + leverage.toFixed(2) + 'x</div><div class="kpi-sub">市值 ÷ 權益</div></div>' +
       '<div class="kpi-cell"><div class="kpi-label">組成</div><div class="kpi-val" style="font-size:1.02rem;">' + escapeHtml(compText) + '</div><div class="kpi-sub">勝率 ' + (Number(s.win_rate || 0) * 100).toFixed(0) + '%</div></div>' +
@@ -591,15 +599,17 @@
     document.getElementById("exposure-bar-fill").style.width = expPct + "%";
     document.getElementById("exposure-cap-marker").style.left = capPct + "%";
 
-    document.getElementById("count-open").textContent = String(openList.length);
+    document.getElementById("count-open").textContent = pendingList.length
+      ? (openList.length + " · " + pendingList.length + "待")
+      : String(openList.length);
     document.getElementById("count-closed").textContent = String(closedList.length);
     document.getElementById("count-skipped").textContent = String(skipList.length);
 
     const openEl = document.getElementById("ledger-open");
-    if (!openList.length) {
-      openEl.innerHTML = '<div style="padding:1.1rem;color:var(--text-muted);text-align:center;">目前無持有庫存。</div>';
-    } else {
-      openEl.innerHTML =
+    let openHtml = "";
+
+    if (openList.length) {
+      openHtml +=
         '<table><thead><tr>' +
           '<th>代號</th><th>名稱</th><th>桶</th><th>策略</th><th>進場日</th>' +
           '<th style="text-align:right;">進場價</th><th style="text-align:right;">現價</th>' +
@@ -637,15 +647,64 @@
           );
         }).join("") +
         '</tbody></table>';
-
-      openEl.querySelectorAll(".pos-row-clickable").forEach(function (tr) {
-        tr.addEventListener("click", function () {
-          const idx = tr.getAttribute("data-pos-idx");
-          const rRow = openEl.querySelector('[data-pos-reason="' + idx + '"]');
-          if (rRow) rRow.classList.toggle("hidden");
-        });
-      });
     }
+
+    if (pendingList.length) {
+      openHtml +=
+        '<div style="padding:0.75rem 1rem 0.45rem;border-top:' + (openList.length ? '1px solid var(--border)' : 'none') + ';background:var(--bg-subtle);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem;">' +
+          '<div style="display:flex;align-items:center;gap:0.45rem;">' +
+            '<span class="tag tag-warn">待下個交易日開盤撮合</span>' +
+            '<strong style="font-size:0.84rem;">T+1 排隊委託（' + pendingList.length + ' 筆）</strong>' +
+          '</div>' +
+          '<span style="font-size:0.74rem;color:var(--text-muted);">下個交易日盤後執行更新時自動依開盤價成交（開盤漲停鎖死則取消）</span>' +
+        '</div>' +
+        '<table><thead><tr>' +
+          '<th>委託</th><th>標的</th><th>桶</th><th>策略</th><th>訊號日</th>' +
+          '<th style="text-align:right;">預計金額</th><th style="text-align:right;">預設防守價</th><th>排隊原因</th>' +
+        '</tr></thead><tbody>' +
+        pendingList.map(function (ord) {
+          const isSell = String(ord.action || "BUY").toUpperCase() === "SELL";
+          const actTag = isSell
+            ? '<span class="tag tag-short">賣出排隊</span>'
+            : '<span class="tag tag-ok">買進排隊</span>';
+          const bLabel = ord.bucket_label || (ord.bucket === "dip" ? "低買" : "動能");
+          const bCls = bLabel === "低買" ? "tag-accent" : "tag-long";
+          const allocVal = Number(ord.target_allocation || 0);
+          const stopP = Number(ord.stop_loss_price || 0);
+          return '<tr>' +
+            '<td style="white-space:nowrap;">' + actTag + '</td>' +
+            '<td style="white-space:nowrap;"><strong>' + escapeHtml(ord.symbol) + ' ' + escapeHtml(ord.name) + '</strong></td>' +
+            '<td><span class="tag ' + bCls + '">' + escapeHtml(bLabel) + '</span></td>' +
+            '<td style="color:var(--text-secondary);white-space:nowrap;">' + escapeHtml(ord.strategy_name) + '</td>' +
+            '<td class="num" style="color:var(--text-muted);white-space:nowrap;">' + escapeHtml(ord.signal_date) + '</td>' +
+            '<td class="num" style="text-align:right;white-space:nowrap;">' + (isSell ? "平倉" : (allocVal > 0 ? formatWan(allocVal) : "—")) + '</td>' +
+            '<td class="num" style="text-align:right;">' + (stopP > 0 ? stopP.toFixed(2) : "—") + '</td>' +
+            '<td style="font-size:0.8rem;color:var(--text-secondary);">' + escapeHtml(ord.reason) + '</td>' +
+          '</tr>';
+        }).join("") +
+        '</tbody></table>';
+    }
+
+    if (!openList.length && !pendingList.length) {
+      const execHint = s.execution_mode === "T_CLOSE"
+        ? "當日收盤價撮合"
+        : "T+1 開盤價撮合（首日訊號會於下個交易日盤後成交）";
+      const policyHint = dq && dq.policy_note ? ("目前" + dq.policy_note) : "";
+      openHtml =
+        '<div style="padding:1.2rem 1rem;color:var(--text-muted);text-align:center;">' +
+          '<div style="color:var(--text-secondary);font-weight:600;margin-bottom:0.25rem;">目前空手，且無待成交排隊委託。</div>' +
+          '<div style="font-size:0.78rem;">' + escapeHtml(policyHint ? (policyHint + " · " + execHint) : execHint) + '</div>' +
+        '</div>';
+    }
+
+    openEl.innerHTML = openHtml;
+    openEl.querySelectorAll(".pos-row-clickable").forEach(function (tr) {
+      tr.addEventListener("click", function () {
+        const idx = tr.getAttribute("data-pos-idx");
+        const rRow = openEl.querySelector('[data-pos-reason="' + idx + '"]');
+        if (rRow) rRow.classList.toggle("hidden");
+      });
+    });
 
     const closedEl = document.getElementById("ledger-closed");
     closedEl.innerHTML = !closedList.length
@@ -844,6 +903,11 @@
         const cls = t === "可進場" ? "tag-ok" : (t.indexOf("已滿") >= 0 || t.indexOf("警示") >= 0 ? "tag-warn" : "");
         return '<span class="tag ' + cls + '">' + escapeHtml(t) + '</span>';
       }).join(" ");
+      const warnTags = Array.isArray(pick.warnings) && pick.warnings.length ? pick.warnings : [];
+      const warnTagsHtml = warnTags.map(function (w) {
+        const cls = w.indexOf("警戒") >= 0 ? "tag-danger" : "tag-warn";
+        return '<span class="tag ' + cls + '">' + escapeHtml(w) + '</span>';
+      }).join(" ");
 
       return (
         '<div class="pick-row ' + (isExpanded ? "expanded" : "") + '" data-row-key="' + escapeHtml(rowKey) + '" data-pick-idx="' + idx + '">' +
@@ -864,6 +928,7 @@
             '</div>' +
             '<div class="pick-col-chip" style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">' +
               dTagsHtml +
+              warnTagsHtml +
               '<span class="tag ' + chipTagCls + '"><span class="status-dot ' + chipDotCls + '"></span>' + chipLabel + '</span>' +
             '</div>' +
             '<div class="pick-row-actions">' +
@@ -1367,13 +1432,32 @@
         }
       }
     } else {
-      badge.innerHTML = '<span class="tag tag-warn"><span class="status-dot dot-warn"></span>目前為網頁預覽模式，本機執行與寫入設定請使用桌面版。</span>';
+      badge.innerHTML = '<span class="tag tag-warn"><span class="status-dot dot-warn"></span>目前為網頁模式，本機執行與寫入設定請使用桌面版。</span>';
       const wantAutoRemote = localStorage.getItem(STORAGE_AUTOLOAD_KEY) === "1" &&
         Boolean((localStorage.getItem(STORAGE_R2_KEY) || "").trim() || (localStorage.getItem(STORAGE_GAS_KEY) || "").trim());
       if (wantAutoRemote) {
         switchSourceTab("remote");
         const ok = await loadRemoteWithFailover();
         if (!ok) loadMockData();
+      } else if (window.location.protocol === "http:") {
+        // When opened directly from LAN serve_lan.py (http://<LAN-IP>:8787/dashboard.html),
+        // auto-load same-origin ./daily_report.json with zero configuration.
+        try {
+          const resp = await fetch("./daily_report.json", { cache: "no-store" });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data && data.meta && Array.isArray(data.picks)) {
+              renderReport(data, "內網伺服器即時報告");
+              badge.innerHTML = '<span class="tag tag-ok"><span class="status-dot dot-ok"></span>已直接連線內網伺服器即時報告。</span>';
+            } else {
+              loadMockData();
+            }
+          } else {
+            loadMockData();
+          }
+        } catch (e) {
+          loadMockData();
+        }
       } else {
         loadMockData();
       }

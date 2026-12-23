@@ -123,7 +123,14 @@ class StrategyRunner:
                     ]
                     preliminary.append((signal, chip_ctx))
 
-        preliminary.sort(key=lambda item: item[0].score, reverse=True)
+        # Evaluate primary strategies before limit-up watch so limit-up warnings merge into
+        # existing LONG picks instead of emitting contradictory duplicate LONG + SHORT rows.
+        preliminary.sort(
+            key=lambda item: (
+                1 if item[0].strategy_id == "next_day_limit_up_watch" else 0,
+                -item[0].score,
+            )
+        )
         shortlisted = preliminary[: self.max_branch_symbols]
 
         if progress_cb:
@@ -135,47 +142,68 @@ class StrategyRunner:
 
         final_picks: List[StrategySignal] = []
         filtered_out_by_chips: List[Dict[str, Any]] = []
-        seen_symbol_dir: set[tuple[str, str]] = set()
+        seen_symbols: set[str] = set()
+        picked_by_symbol: Dict[str, StrategySignal] = {}
+        chip_cache: Dict[str, Any] = {}
 
         for signal, ctx in shortlisted:
-            key = (signal.symbol, signal.direction)
-            if key in seen_symbol_dir:
-                continue
-
-            chip = self.branch_collector.analyze_chips(
-                symbol=signal.symbol,
-                trade_date=trade_date,
-                total_volume=ctx["volume"],
-                day_trade_volume=ctx["day_trade_volume"],
-                close_price=signal.close_price,
-                change_pct=signal.change_percent,
-                foreign_net=ctx["foreign_net"],
-                trust_net=ctx["trust_net"],
-                dealer_net=ctx["dealer_net"],
-                short_margin_ratio=ctx["short_margin_ratio"],
-            )
+            if signal.symbol in chip_cache:
+                chip = chip_cache[signal.symbol]
+            else:
+                chip = self.branch_collector.analyze_chips(
+                    symbol=signal.symbol,
+                    trade_date=trade_date,
+                    total_volume=ctx["volume"],
+                    day_trade_volume=ctx["day_trade_volume"],
+                    close_price=signal.close_price,
+                    change_pct=signal.change_percent,
+                    foreign_net=ctx["foreign_net"],
+                    trust_net=ctx["trust_net"],
+                    dealer_net=ctx["dealer_net"],
+                    short_margin_ratio=ctx["short_margin_ratio"],
+                )
+                chip_cache[signal.symbol] = chip
             signal.chip_analysis = chip.to_dict()
 
-            # Limit-up watch strategy
+            # Limit-up watch strategy:
+            # - Without real/mock broker branch data, never emit a standalone SHORT row;
+            #   if the symbol already qualified as LONG, merge a concise warning onto it.
+            # - With broker branch data confirming high next-day trader concentration,
+            #   merge into existing LONG pick if present, otherwise emit as SHORT alert.
             if signal.strategy_id == "next_day_limit_up_watch":
                 min_nd = float(
                     self.cfg.get("strategies", {})
                     .get("next_day_limit_up_watch", {})
                     .get("min_next_day_trader_ratio", 0.18)
                 )
+                existing = picked_by_symbol.get(signal.symbol)
                 if chip.next_day_trader_ratio is not None:
                     if chip.next_day_trader_ratio < min_nd:
                         continue
-                    signal.reasons.append(
-                        f"分點監控確認隔日沖主力佔比達 {chip.next_day_trader_ratio * 100:.1f}%，隔日開高回落機率升高"
+                    warn_reason = (
+                        f"今日強勢漲停且分點確認隔日沖主力佔比達 {chip.next_day_trader_ratio * 100:.1f}%，"
+                        "須嚴防隔日開高回落或倒貨賣壓"
                     )
+                    if existing is not None:
+                        if "漲停隔日沖警戒" not in existing.warnings:
+                            existing.warnings.append("漲停隔日沖警戒")
+                        existing.reasons.append(warn_reason)
+                        continue
+                    signal.reasons.append(warn_reason)
+                    final_picks.append(signal)
+                    seen_symbols.add(signal.symbol)
+                    picked_by_symbol[signal.symbol] = signal
                 else:
-                    signal.strategy_name = "漲停鎖死觀察（未接分點）"
-                    signal.reasons.append(
-                        "尚未設定券商分點來源，無法確認是否為隔日沖主力鎖單，僅依漲停幅標記供觀察"
-                    )
-                final_picks.append(signal)
-                seen_symbol_dir.add(key)
+                    if existing is not None and existing.direction == "LONG":
+                        if "漲停留意" not in existing.warnings:
+                            existing.warnings.append("漲停留意")
+                        existing.reasons.append(
+                            f"今日強勢鎖漲停（+{signal.change_percent:.1f}%），留意隔日開高震盪（尚未接入分點）"
+                        )
+                continue
+
+            # Strict one-row-per-symbol deduplication so the same ticker never shows both LONG and SHORT
+            if signal.symbol in seen_symbols:
                 continue
 
             # Standard long/short strategies:
@@ -212,7 +240,8 @@ class StrategyRunner:
                 continue
 
             final_picks.append(signal)
-            seen_symbol_dir.add(key)
+            seen_symbols.add(signal.symbol)
+            picked_by_symbol[signal.symbol] = signal
 
         if progress_cb:
             progress_cb(

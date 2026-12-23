@@ -8,6 +8,14 @@ on:
         required: false
         default: ""
         type: string
+      target_platform:
+        description: "建置平台（平常自己測試更新選 windows-only 最快；正式發布可選 all）"
+        required: false
+        default: "windows-only"
+        type: choice
+        options:
+          - windows-only
+          - all
       draft:
         description: "建立為草稿 Release（取消勾選則直接正式發布並立即顯示新 Tag）"
         required: false
@@ -27,12 +35,20 @@ jobs:
       tag: ${{ steps.prep.outputs.tag }}
       semver: ${{ steps.prep.outputs.semver }}
       release_id: ${{ steps.prep.outputs.release_id }}
+      matrix: ${{ steps.prep.outputs.matrix }}
     steps:
-      - name: Resolve tag & create single GitHub Release
+      - name: Resolve tag, target matrix & create single GitHub Release
         id: prep
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" || "${{ inputs.target_platform }}" == "all" ]]; then
+            MATRIX='[{"platform":"windows-latest","artifact_name":"tw-stock-radar-windows"},{"platform":"macos-latest","artifact_name":"tw-stock-radar-macos"},{"platform":"ubuntu-22.04","artifact_name":"tw-stock-radar-linux"}]'
+          else
+            MATRIX='[{"platform":"windows-latest","artifact_name":"tw-stock-radar-windows"}]'
+          fi
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
           elif [[ -n "${{ inputs.release_tag }}" ]]; then
@@ -74,13 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: windows-latest
-            artifact_name: tw-stock-radar-windows
-          - platform: macos-latest
-            artifact_name: tw-stock-radar-macos
-          - platform: ubuntu-22.04
-            artifact_name: tw-stock-radar-linux
+        include: ${{ fromJson(needs.prepare-release.outputs.matrix) }}
 
     runs-on: ${{ matrix.platform }}
 
@@ -150,20 +160,75 @@ jobs:
           PYTHONIOENCODING: "utf-8"
         run: python backend/build_sidecar.py
 
-      - name: Build Tauri installers & attach to Release
+      - name: Build Tauri installers
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tauriScript: npx @tauri-apps/cli@2
           args: --config src-tauri/tauri.release.conf.json
-          releaseId: ${{ needs.prepare-release.outputs.release_id }}
 
       - name: List generated bundle files
         shell: bash
         run: |
           echo "=== Generated bundle files ==="
           find src-tauri/target -path "*/bundle/*" -maxdepth 5 -type f 2>/dev/null || true
+
+      - name: Attach installers to GitHub Release Assets
+        if: needs.prepare-release.outputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const { execFileSync } = require("child_process");
+
+            const allowedExt = new Set([".msi", ".exe", ".dmg", ".appimage", ".deb", ".rpm"]);
+            const files = [];
+
+            function walk(dir) {
+              if (!fs.existsSync(dir)) return;
+              for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, ent.name);
+                if (ent.isDirectory()) {
+                  walk(full);
+                } else {
+                  const norm = full.replace(/\\/g, "/");
+                  const ext = path.extname(ent.name).toLowerCase();
+                  if (norm.includes("/bundle/") && allowedExt.has(ext)) {
+                    files.push(full);
+                  }
+                }
+              }
+            }
+
+            walk("src-tauri/target");
+            if (!files.length) {
+              console.error("No bundle installer files found under src-tauri/target/**/bundle/");
+              process.exit(1);
+            }
+
+            console.log("Uploading " + files.length + " asset(s) to Release " + process.env.TAG + ":");
+            files.forEach((f) => console.log("  -", f));
+
+            const args = ["release", "upload", process.env.TAG, ...files, "--repo", process.env.GITHUB_REPOSITORY, "--clobber"];
+            let lastErr = null;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              try {
+                execFileSync("gh", args, { stdio: "inherit" });
+                lastErr = null;
+                break;
+              } catch (e) {
+                lastErr = e;
+                console.warn("gh release upload attempt " + attempt + " failed; retrying...");
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 3000);
+              }
+            }
+            if (lastErr) process.exit(1);
+          '
 
       - name: Upload built installers as Workflow Artifacts
         uses: actions/upload-artifact@v4

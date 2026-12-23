@@ -622,6 +622,9 @@ class PaperPortfolioEngine:
             open_rows = conn.execute(
                 "SELECT * FROM paper_trades WHERE status='OPEN' ORDER BY entry_date DESC"
             ).fetchall()
+            pending_rows = conn.execute(
+                "SELECT * FROM paper_pending_orders WHERE status='PENDING' ORDER BY signal_date DESC, order_id ASC"
+            ).fetchall()
             closed_rows = conn.execute(
                 "SELECT * FROM paper_trades WHERE status='CLOSED' ORDER BY exit_date DESC, trade_id DESC LIMIT 30"
             ).fetchall()
@@ -688,6 +691,28 @@ class PaperPortfolioEngine:
                 }
             )
 
+        pending_orders = []
+        for r in pending_rows:
+            r_dict = dict(r)
+            pb_code = str(r_dict.get("bucket") or "momentum")
+            if pb_code == "momentum" and str(r_dict.get("strategy_id", "")) in ("pullback_ma", "trust_buy_safe"):
+                pb_code = "dip"
+            pending_orders.append(
+                {
+                    "symbol": str(r_dict["symbol"]),
+                    "name": str(r_dict["name"]),
+                    "direction": str(r_dict["direction"]),
+                    "bucket": pb_code,
+                    "bucket_label": bucket_label_map.get(pb_code, pb_code),
+                    "action": str(r_dict["action"]),
+                    "strategy_name": str(r_dict["strategy_name"]),
+                    "signal_date": str(r_dict["signal_date"]),
+                    "target_allocation": round(float(r_dict.get("target_allocation") or 0.0), 2),
+                    "stop_loss_price": round(float(r_dict.get("stop_loss_price") or 0.0), 2),
+                    "reason": str(r_dict.get("reason") or ""),
+                }
+            )
+
         closed_trades = [
             {
                 "symbol": str(r["symbol"]),
@@ -729,6 +754,8 @@ class PaperPortfolioEngine:
                 "drawdown_pct": drawdown_pct,
                 "bucket_counts": bucket_counts,
                 "near_stop_count": near_stop_count,
+                "pending_count": len(pending_orders),
+                "execution_mode": self.execution_mode,
                 "realized_pnl": round(float(acct_row["realized_pnl"]), 2),
                 "unrealized_pnl": round(float(acct_row["unrealized_pnl"]), 2),
                 "win_rate": win_rate,
@@ -745,6 +772,8 @@ class PaperPortfolioEngine:
                 "drawdown_pct": 0.0,
                 "bucket_counts": bucket_counts,
                 "near_stop_count": 0,
+                "pending_count": len(pending_orders),
+                "execution_mode": self.execution_mode,
                 "realized_pnl": 0.0,
                 "unrealized_pnl": 0.0,
                 "win_rate": 0.0,
@@ -753,6 +782,7 @@ class PaperPortfolioEngine:
         return {
             "summary": summary,
             "open_positions": open_positions,
+            "pending_orders": pending_orders,
             "closed_trades": closed_trades,
             "skipped_logs": skipped_logs,
         }

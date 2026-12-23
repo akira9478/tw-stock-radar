@@ -56,6 +56,7 @@ class StrategySignal:
     sort_key_display: str = ""
     decision_status: str = "ACTIONABLE"  # "ACTIONABLE" | "BLOCKED" | "ALERT_ONLY"
     decision_tags: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
     skip_next_day_exclusion: bool = False  # True for strategies specifically monitoring next-day traps
 
     def to_pick_dict(self) -> Dict[str, Any]:
@@ -80,6 +81,8 @@ class StrategySignal:
                 k: round(float(v), 2) for k, v in self.reference_levels.items()
             },
         }
+        if self.warnings:
+            payload["warnings"] = self.warnings
         if self.kline:
             payload["kline"] = self.kline
         return payload
