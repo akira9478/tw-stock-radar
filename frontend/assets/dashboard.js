@@ -9,6 +9,7 @@
 (function () {
   const STORAGE_R2_KEY = "tw_radar_r2_url";
   const STORAGE_GAS_KEY = "tw_radar_gas_url";
+  const STORAGE_AUTOLOAD_KEY = "tw_radar_remote_autoload";
 
   let currentReport = null;
   let activePickFilter = "ALL";
@@ -1002,12 +1003,13 @@
         renderReport(data, target.label);
         statusEl.textContent = "已載入：" + target.label;
         window.RadarApp.showToast("已載入遠端報告");
-        return;
+        return true;
       } catch (err) {
         statusEl.textContent = target.label + "失敗，嘗試備援...";
       }
     }
     statusEl.textContent = "遠端網址皆無法連線，請檢查網址與權限。";
+    return false;
   }
 
   function handleUploadedFile(file) {
@@ -1270,7 +1272,6 @@
     const badge = document.getElementById("tauri-env-badge");
 
     if (invoke) {
-      switchSourceTab("tauri");
       try {
         const envInfo = await invoke("check_python_env");
         if (envInfo && envInfo.available) {
@@ -1300,17 +1301,50 @@
         appendTauriLog("[Config] " + e);
       }
       try {
-        renderScheduleStatus(await invoke("get_windows_schedule"));
+        const ov = await invoke("get_engine_override");
+        if (ov) {
+          document.getElementById("cfg-custom-python").value = ov.python_exe || "";
+          document.getElementById("cfg-custom-script").value = ov.script_path || "";
+        }
       } catch (e) {}
       try {
-        const rawJson = await invoke("read_latest_report");
-        if (rawJson) renderReport(JSON.parse(rawJson), "本機報告");
-      } catch (e) {
-        loadMockData();
+        renderScheduleStatus(await invoke("get_windows_schedule"));
+      } catch (e) {}
+
+      // If user enabled auto-load remote (e.g. intranet server / R2 / GAS), fetch it automatically on startup
+      const wantAutoRemote = localStorage.getItem(STORAGE_AUTOLOAD_KEY) === "1" &&
+        Boolean((localStorage.getItem(STORAGE_R2_KEY) || "").trim() || (localStorage.getItem(STORAGE_GAS_KEY) || "").trim());
+      if (wantAutoRemote) {
+        switchSourceTab("remote");
+        const ok = await loadRemoteWithFailover();
+        if (!ok) {
+          try {
+            const rawJson = await invoke("read_latest_report");
+            if (rawJson) renderReport(JSON.parse(rawJson), "本機報告");
+          } catch (e) {
+            loadMockData();
+          }
+        }
+      } else {
+        switchSourceTab("tauri");
+        try {
+          const rawJson = await invoke("read_latest_report");
+          if (rawJson) renderReport(JSON.parse(rawJson), "本機報告");
+        } catch (e) {
+          loadMockData();
+        }
       }
     } else {
       badge.innerHTML = '<span class="tag tag-warn"><span class="status-dot dot-warn"></span>目前為網頁預覽模式，本機執行與寫入設定請使用桌面版。</span>';
-      loadMockData();
+      const wantAutoRemote = localStorage.getItem(STORAGE_AUTOLOAD_KEY) === "1" &&
+        Boolean((localStorage.getItem(STORAGE_R2_KEY) || "").trim() || (localStorage.getItem(STORAGE_GAS_KEY) || "").trim());
+      if (wantAutoRemote) {
+        switchSourceTab("remote");
+        const ok = await loadRemoteWithFailover();
+        if (!ok) loadMockData();
+      } else {
+        loadMockData();
+      }
     }
 
     async function runMode(mode) {
@@ -1394,6 +1428,16 @@
         if (activeCfgTab === "form") { finalYaml = applyFormToYaml(finalYaml); editor.value = finalYaml; }
         else populateFormFromYaml(finalYaml);
         await inv("write_config_yaml", { content: finalYaml });
+
+        // Also persist optional custom Python executable & script override
+        const pyExe = (document.getElementById("cfg-custom-python").value || "").trim();
+        const pyScript = (document.getElementById("cfg-custom-script").value || "").trim();
+        const envInfo = await inv("set_engine_override", { pythonExe: pyExe, scriptPath: pyScript });
+        if (envInfo) {
+          badge.innerHTML = envInfo.available
+            ? '<span class="tag tag-ok"><span class="status-dot dot-ok"></span>就緒 • ' + escapeHtml(envInfo.label) + '</span>'
+            : '<span class="tag tag-danger"><span class="status-dot dot-danger"></span>' + escapeHtml(envInfo.label) + '</span>';
+        }
         window.RadarApp.showToast("設定已儲存");
       } catch (err) {
         window.RadarApp.showToast("儲存失敗：" + err);
@@ -1437,6 +1481,13 @@
   document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("input-r2-url").value = localStorage.getItem(STORAGE_R2_KEY) || "";
     document.getElementById("input-gas-url").value = localStorage.getItem(STORAGE_GAS_KEY) || "";
+    const autoLoadChk = document.getElementById("chk-remote-autoload");
+    if (autoLoadChk) {
+      autoLoadChk.checked = localStorage.getItem(STORAGE_AUTOLOAD_KEY) === "1";
+      autoLoadChk.addEventListener("change", function () {
+        localStorage.setItem(STORAGE_AUTOLOAD_KEY, autoLoadChk.checked ? "1" : "0");
+      });
+    }
 
     document.querySelectorAll("[data-source-tab]").forEach(function (btn) {
       btn.addEventListener("click", function () { switchSourceTab(btn.getAttribute("data-source-tab")); });

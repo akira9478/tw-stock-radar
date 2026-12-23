@@ -97,15 +97,151 @@ python3 -m venv .venv
         </section>
 
         <section class="panel panel-pad" id="guide-cloud">
-          <h2 style="margin:0 0 0.45rem;font-size:1.05rem;">4. 雲端同步與通知（選配）</h2>
-          <p style="margin:0 0 0.6rem;color:var(--text-secondary);font-size:0.85rem;">
-            以下皆為選配，可直接在桌面版表單或 <code>backend/config.yaml</code> 中設定：
+          <h2 style="margin:0 0 0.45rem;font-size:1.05rem;">4. 內網分享、雲端同步與通知（選配）</h2>
+          <p style="margin:0 0 0.7rem;color:var(--text-secondary);font-size:0.85rem;">
+            以下皆為選配，點開需要的方式即可查看逐步設定說明。
           </p>
-          <ul style="margin:0;padding-left:1.2rem;color:var(--text-secondary);font-size:0.85rem;line-height:1.7;">
-            <li><strong>FinMind Token</strong>：可提升歷史查詢配額；若為贊助會員 Token，可開啟券商分點隔日沖分析。</li>
-            <li><strong>Cloudflare R2 / Google Apps Script（<code>gas/Code.gs</code>）</strong>：將每日報告同步到雲端，供網頁版從遠端讀取。</li>
-            <li><strong>Telegram / Discord</strong>：盤後自動繪製 K 線圖並推送摘要通知。</li>
-          </ul>
+
+          <!-- LAN Server -->
+          <details class="cfg-section cfg-details">
+            <summary>內網分享（Linux 伺服器產出 ➔ 電腦桌面版自動讀取，不對外公開）</summary>
+            <div style="margin-top:0.55rem;font-size:0.84rem;color:var(--text-secondary);">
+              <p style="margin:0 0 0.45rem;">1. 在伺服器執行內建的輕量內網服務（僅提供 <code>output/*.json</code>，自動帶 CORS，不暴露資料庫）：</p>
+              <div class="code-block">
+                <button type="button" class="copy-code-btn">複製</button>
+                <pre><code>python3 /opt/tw-stock-radar/backend/serve_lan.py --port 8787</code></pre>
+              </div>
+              <p style="margin:0.55rem 0 0.35rem;">2. 如需開機常駐，建立 <code>/etc/systemd/system/tw-stock-radar-lan.service</code>：</p>
+              <div class="code-block">
+                <button type="button" class="copy-code-btn">複製</button>
+                <pre><code>[Unit]
+Description=TW-Stock-Radar LAN JSON Server
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/tw-stock-radar/backend/serve_lan.py --port 8787
+Restart=always
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+              </div>
+              <div class="code-block">
+                <button type="button" class="copy-code-btn">複製</button>
+                <pre><code>sudo systemctl daemon-reload
+sudo systemctl enable --now tw-stock-radar-lan</code></pre>
+              </div>
+              <p style="margin:0.45rem 0 0;">3. 在電腦開啟桌面版 ➔「遠端網址」貼上 <code>http://&lt;伺服器內網IP&gt;:8787/daily_report.json</code> 並勾選「啟動時自動載入此網址」，之後一打開就會自動抓最新報告。</p>
+            </div>
+          </details>
+
+          <!-- Cloudflare R2 -->
+          <details class="cfg-section cfg-details">
+            <summary>Cloudflare R2 設定教學（雲端主要存放空間）</summary>
+            <div style="margin-top:0.55rem;font-size:0.84rem;color:var(--text-secondary);">
+              <ol style="margin:0 0 0.55rem;padding-left:1.2rem;line-height:1.7;">
+                <li>登入 Cloudflare ➔ <strong>R2 Object Storage</strong> ➔ 建立 Bucket（例如 <code>tw-stock-radar</code>）。</li>
+                <li>進入該 Bucket ➔ <strong>Settings</strong>：
+                  <ul>
+                    <li>開啟 <strong>Public Development URL</strong>（取得公開讀取網址 <code>https://pub-xxxx.r2.dev</code>）。</li>
+                    <li>在 <strong>CORS Policy</strong> 貼上下方設定並儲存：</li>
+                  </ul>
+                </li>
+              </ol>
+              <div class="code-block">
+                <button type="button" class="copy-code-btn">複製</button>
+                <pre><code>[
+  {
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["*"]
+  }
+]</code></pre>
+              </div>
+              <ol start="3" style="margin:0.55rem 0;padding-left:1.2rem;line-height:1.7;">
+                <li>回到 R2 總覽頁點 <strong>Manage R2 API Tokens</strong> ➔ 建立權限為 <strong>Object Read &amp; Write</strong> 的 Token，記下 <code>Account ID</code>、<code>Access Key ID</code>、<code>Secret Access Key</code>。</li>
+                <li>將這 4 個欄位填入 <code>backend/config.yaml</code> 的 <code>exporters.cloudflare_r2</code>（並設 <code>enabled: true</code>），或由桌面版表單填入儲存。</li>
+                <li>跑完一次 <code>cli.py daily</code> 後，於網頁或桌面版「遠端網址」填入 <code>https://pub-xxxx.r2.dev/tw-stock-radar/daily_report.json</code> 即可讀取。</li>
+              </ol>
+            </div>
+          </details>
+
+          <!-- Google Apps Script -->
+          <details class="cfg-section cfg-details">
+            <summary>Google Apps Script（GAS）設定教學（免費雲端／備援）</summary>
+            <div style="margin-top:0.55rem;font-size:0.84rem;color:var(--text-secondary);">
+              <ol style="margin:0 0 0.5rem;padding-left:1.2rem;line-height:1.7;">
+                <li>建立一份新的 <strong>Google 試算表</strong>，點擊上方選單「<strong>擴充功能 ➔ Apps Script</strong>」。</li>
+                <li>將專案中的 <code>gas/Code.gs</code> 完整內容複製貼上，取代原本的程式碼並按儲存。</li>
+                <li>點擊左側齒輪「<strong>專案設定</strong>」➔ 最下方「<strong>指令碼屬性</strong>」➔ 新增屬性：
+                  <ul>
+                    <li>屬性：<code>API_TOKEN</code></li>
+                    <li>值：自訂一組密碼（例如 <code>my_secret_radar_2026</code>）</li>
+                  </ul>
+                </li>
+                <li>點擊右上角「<strong>部署 ➔ 新增部署作業</strong>」➔ 類型選「<strong>網頁應用程式</strong>」：
+                  <ul>
+                    <li>執行身分：<strong>我</strong></li>
+                    <li>誰可以存取：<strong>所有人</strong></li>
+                  </ul>
+                </li>
+                <li>完成授權後複製產出的 <code>https://script.google.com/macros/s/.../exec</code> 網址。</li>
+                <li>於 <code>backend/config.yaml</code> 的 <code>exporters.gas_webhook</code> 設 <code>enabled: true</code>，填入該網址與剛剛的 <code>API_TOKEN</code>；同時把同一個網址貼到前端「遠端網址」即可讀取。</li>
+              </ol>
+            </div>
+          </details>
+
+          <!-- Telegram & Discord Bot Notifier -->
+          <details class="cfg-section cfg-details">
+            <summary>Telegram / Discord 機器人截圖推播教學（盤後自動發圖卡）</summary>
+            <div style="margin-top:0.55rem;font-size:0.84rem;color:var(--text-secondary);">
+              <strong style="display:block;margin-bottom:0.25rem;color:var(--text);">方式 A：Telegram Bot</strong>
+              <ol style="margin:0 0 0.65rem;padding-left:1.2rem;line-height:1.7;">
+                <li>在 Telegram 搜尋官方帳號 <code>@BotFather</code>，傳送 <code>/newbot</code> 並依指示命名，取得 <strong>Bot Token</strong>（格式如 <code>123456:ABC-DEF...</code>）。</li>
+                <li>對自己剛建好的 Bot 先傳送任意一則訊息（例如 <code>hi</code>），否則機器人無法主動私訊你。</li>
+                <li>取得你的 <strong>Chat ID</strong>：搜尋 <code>@userinfobot</code> 按 Start 即可看到 <code>Id</code> 數字（若要推到群組，把 Bot 拉進群組後在瀏覽器開 <code>https://api.telegram.org/bot&lt;你的Token&gt;/getUpdates</code> 查負數的 <code>chat.id</code>）。</li>
+              </ol>
+
+              <strong style="display:block;margin-bottom:0.25rem;color:var(--text);">方式 B：Discord Webhook（最簡單，免寫 Bot）</strong>
+              <ol style="margin:0 0 0.65rem;padding-left:1.2rem;line-height:1.7;">
+                <li>在你的 Discord 頻道旁點齒輪「<strong>編輯頻道</strong>」➔「<strong>整合</strong>」➔「<strong>Webhook</strong>」➔「<strong>新 Webhook</strong>」。</li>
+                <li>點擊「<strong>複製 Webhook 網址</strong>」（<code>https://discord.com/api/webhooks/...</code>）。</li>
+              </ol>
+
+              <strong style="display:block;margin-bottom:0.25rem;color:var(--text);">填入設定檔（或直接在桌面版表單填寫）</strong>
+              <div class="code-block">
+                <button type="button" class="copy-code-btn">複製</button>
+                <pre><code># backend/config.yaml
+plugins:
+  notifier:
+    enabled: true
+    max_charts: 5              # 除了總覽清單圖外，額外附幾檔個股 K 線圖卡
+    telegram:
+      enabled: true
+      bot_token: "你的_TG_BOT_TOKEN"
+      chat_id: "你的_CHAT_ID"
+    discord:
+      enabled: false
+      webhook_url: "https://discord.com/api/webhooks/..."</code></pre>
+              </div>
+              <p style="margin:0.45rem 0 0.35rem;">Linux 伺服器建議安裝中文字型，避免產出的圖卡中文變成方塊：</p>
+              <div class="code-block">
+                <button type="button" class="copy-code-btn">複製</button>
+                <pre><code>sudo apt-get update &amp;&amp; sudo apt-get install -y fonts-noto-cjk</code></pre>
+              </div>
+              <p style="margin:0.45rem 0 0;">設定完成後執行一次 <code>.venv/bin/python cli.py daily --skip-network</code> 即可立刻測試收圖！</p>
+            </div>
+          </details>
+
+          <!-- FinMind Token -->
+          <details class="cfg-section cfg-details">
+            <summary>FinMind Token 與券商分點來源（選配）</summary>
+            <div style="margin-top:0.55rem;font-size:0.84rem;color:var(--text-secondary);">
+              <ul style="margin:0;padding-left:1.2rem;line-height:1.7;">
+                <li>至 FinMind 官網免費註冊帳號可取得 Token，填入 <code>data_sources.finmind.api_token</code> 可提高歷史查詢配額。</li>
+                <li>若為 FinMind 贊助會員 Token，可於設定將「籌碼與分點來源」切為 <strong>FinMind 券商分點</strong>（<code>provider: "finmind"</code>），取得真實隔日沖分點佔比。</li>
+              </ul>
+            </div>
+          </details>
         </section>
       </div>
     </div>

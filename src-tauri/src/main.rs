@@ -27,9 +27,15 @@ struct ProgressEventPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PythonEnvInfo {
     available: bool,
-    runtime_type: String, // "sidecar" | "native" | "none"
+    runtime_type: String, // "custom" | "sidecar" | "native" | "none"
     executable: String,
     label: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct EngineOverride {
+    python_exe: String,
+    script_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,10 +172,79 @@ fn probe_native_python(executable: &str, extra_args: &[&str]) -> bool {
     }
 }
 
+fn load_engine_override(app: &AppHandle) -> EngineOverride {
+    if let Ok(paths) = resolve_workspace_paths(app) {
+        let override_path = paths.output_dir.join("desktop_runtime.json");
+        if let Ok(raw) = fs::read_to_string(&override_path) {
+            if let Ok(parsed) = serde_json::from_str::<EngineOverride>(&raw) {
+                return parsed;
+            }
+        }
+    }
+    EngineOverride::default()
+}
+
+/// Read user's optional custom Python executable & main.py script path.
+#[tauri::command]
+fn get_engine_override(app: AppHandle) -> Result<EngineOverride, String> {
+    Ok(load_engine_override(&app))
+}
+
+/// Save user's optional custom Python executable & main.py script path.
+#[tauri::command]
+fn set_engine_override(
+    app: AppHandle,
+    python_exe: String,
+    script_path: String,
+) -> Result<PythonEnvInfo, String> {
+    let paths = resolve_workspace_paths(&app)?;
+    let override_path = paths.output_dir.join("desktop_runtime.json");
+    let data = EngineOverride {
+        python_exe: python_exe.trim().to_string(),
+        script_path: script_path.trim().to_string(),
+    };
+    let text = serde_json::to_string_pretty(&data)
+        .map_err(|e| format!("序列化自訂路徑失敗: {e}"))?;
+    fs::write(&override_path, text).map_err(|e| format!("寫入自訂路徑失敗: {e}"))?;
+    check_python_env(app)
+}
+
 /// Resolve engine runtime:
-/// 1. Packaged PyInstaller Sidecar (zero Python dependency for end users)
-/// 2. Local development native Python (`backend/.venv` -> system Python)
-fn resolve_engine_runtime() -> Result<EngineRuntime, String> {
+/// 1. User-specified custom Python & script path (if configured)
+/// 2. Packaged PyInstaller Sidecar (zero Python dependency for end users)
+/// 3. Local development native Python (`backend/.venv` -> system Python)
+fn resolve_engine_runtime(app: &AppHandle) -> Result<EngineRuntime, String> {
+    let ov = load_engine_override(app);
+    if !ov.python_exe.is_empty() || !ov.script_path.is_empty() {
+        let exe = if !ov.python_exe.is_empty() {
+            ov.python_exe.clone()
+        } else if cfg!(target_os = "windows") {
+            "python".to_string()
+        } else {
+            "python3".to_string()
+        };
+        let script = if !ov.script_path.is_empty() {
+            PathBuf::from(&ov.script_path)
+        } else if let Some(root) = find_repo_root() {
+            root.join("backend").join("main.py")
+        } else {
+            return Err("已指定自訂 Python，但尚未填寫 main.py 腳本路徑。".to_string());
+        };
+        if !script.is_file() {
+            return Err(format!("找不到自訂腳本路徑: {}", script.display()));
+        }
+        let backend_dir = script
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        return Ok(EngineRuntime::NativePython {
+            executable: exe,
+            extra_args: vec![],
+            script_path: script,
+            backend_dir,
+        });
+    }
+
     if let Some(sidecar_path) = find_bundled_sidecar() {
         return Ok(EngineRuntime::Sidecar {
             executable: sidecar_path,
@@ -221,22 +296,25 @@ fn resolve_engine_runtime() -> Result<EngineRuntime, String> {
     Err("找不到可用的本機 Python 3 環境。請先安裝 Python 3.10+ 或使用打包版桌面安裝檔。".to_string())
 }
 
-/// Inspect active engine runtime (Bundled Sidecar vs Native Python) for the UI status badge.
+/// Inspect active engine runtime (Custom / Bundled Sidecar / Native Python) for the UI status badge.
 #[tauri::command]
-fn check_python_env() -> Result<PythonEnvInfo, String> {
-    match resolve_engine_runtime() {
+fn check_python_env(app: AppHandle) -> Result<PythonEnvInfo, String> {
+    let ov = load_engine_override(&app);
+    let is_custom = !ov.python_exe.is_empty() || !ov.script_path.is_empty();
+    match resolve_engine_runtime(&app) {
         Ok(EngineRuntime::Sidecar { executable }) => {
             let path_str = executable.to_string_lossy().to_string();
             Ok(PythonEnvInfo {
                 available: true,
                 runtime_type: "sidecar".to_string(),
                 executable: path_str,
-                label: "內建獨立分析引擎（免裝 Python）".to_string(),
+                label: "內建分析引擎（免裝 Python）".to_string(),
             })
         }
         Ok(EngineRuntime::NativePython {
             executable,
             extra_args,
+            script_path,
             ..
         }) => {
             let cmd_label = if extra_args.is_empty() {
@@ -244,11 +322,16 @@ fn check_python_env() -> Result<PythonEnvInfo, String> {
             } else {
                 format!("{} {}", executable, extra_args.join(" "))
             };
+            let label = if is_custom {
+                format!("自訂腳本（{cmd_label} -> {}）", script_path.display())
+            } else {
+                format!("本機 Python（{cmd_label}）")
+            };
             Ok(PythonEnvInfo {
                 available: true,
-                runtime_type: "native".to_string(),
-                executable: cmd_label.clone(),
-                label: format!("本機 Python（{cmd_label}）"),
+                runtime_type: if is_custom { "custom" } else { "native" }.to_string(),
+                executable: cmd_label,
+                label,
             })
         }
         Err(msg) => Ok(PythonEnvInfo {
@@ -322,7 +405,7 @@ async fn run_python_pipeline(app: AppHandle, mode: String, demo: bool) -> Result
 
     let paths = resolve_workspace_paths(&app)?;
     ensure_config_file(&paths.config_path)?;
-    let runtime = resolve_engine_runtime()?;
+    let runtime = resolve_engine_runtime(&app)?;
     let config_path = paths.config_path;
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -558,7 +641,7 @@ fn setup_windows_schedule(app: AppHandle, time_hhmm: String) -> Result<ScheduleS
 
         let paths = resolve_workspace_paths(&app)?;
         ensure_config_file(&paths.config_path)?;
-        let runtime = resolve_engine_runtime()?;
+        let runtime = resolve_engine_runtime(&app)?;
 
         let log_file = paths.output_dir.join("scheduled_daily.log");
         let cmd_script = paths.output_dir.join("run_daily_scheduled.cmd");
@@ -670,6 +753,8 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
             check_python_env,
+            get_engine_override,
+            set_engine_override,
             read_config_yaml,
             write_config_yaml,
             read_latest_report,

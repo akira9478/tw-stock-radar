@@ -61,12 +61,12 @@
           </div>
         </div>
 
-        <!-- Panel: Remote URL -->
+        <!-- Panel: Remote URL (LAN / R2 / GAS) -->
         <div id="panel-source-remote" class="source-panel hidden">
           <div class="grid-2" style="gap:0.75rem;">
             <div>
-              <label for="input-r2-url" style="font-size:0.76rem;color:var(--text-muted);display:block;margin-bottom:0.2rem;font-weight:600;">主要網址（Cloudflare R2）</label>
-              <input type="url" id="input-r2-url" placeholder="https://.../daily_report.json" />
+              <label for="input-r2-url" style="font-size:0.76rem;color:var(--text-muted);display:block;margin-bottom:0.2rem;font-weight:600;">主要網址（內網伺服器或 Cloudflare R2）</label>
+              <input type="url" id="input-r2-url" placeholder="http://192.168.1.50:8787/daily_report.json" />
             </div>
             <div>
               <label for="input-gas-url" style="font-size:0.76rem;color:var(--text-muted);display:block;margin-bottom:0.2rem;font-weight:600;">備援網址（Google Apps Script）</label>
@@ -74,7 +74,13 @@
             </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.6rem;margin-top:0.65rem;">
-            <span id="remote-status" style="font-size:0.79rem;color:var(--text-muted);">主網址失敗時會自動切換備援。</span>
+            <div style="display:flex;align-items:center;gap:0.9rem;flex-wrap:wrap;">
+              <label class="cfg-check">
+                <input type="checkbox" id="chk-remote-autoload" />
+                <span>啟動時自動載入此網址</span>
+              </label>
+              <span id="remote-status" style="font-size:0.79rem;color:var(--text-muted);">主網址失敗時自動切換備援。</span>
+            </div>
             <button type="button" class="btn btn-primary btn-sm" id="btn-fetch-remote">連線載入</button>
           </div>
         </div>
@@ -221,6 +227,22 @@
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-limitup" checked /><span>隔日沖鎖漲停監控（空）</span></label>
                   </div>
                 </div>
+
+                <details class="cfg-section cfg-details">
+                  <summary>進階：自訂本機 Python 與腳本路徑（選填）</summary>
+                  <div style="margin-top:0.5rem;">
+                    <div class="cfg-grid-2">
+                      <div class="cfg-field">
+                        <label for="cfg-custom-python">Python 執行檔路徑（留空用內建）</label>
+                        <input type="text" id="cfg-custom-python" placeholder="例如 C:\...\backend\.venv\Scripts\python.exe" />
+                      </div>
+                      <div class="cfg-field">
+                        <label for="cfg-custom-script">main.py 腳本路徑（留空用內建）</label>
+                        <input type="text" id="cfg-custom-script" placeholder="例如 C:\...\backend\main.py" />
+                      </div>
+                    </div>
+                  </div>
+                </details>
 
                 <details class="cfg-section cfg-details">
                   <summary>雲端同步與推播通知（選配）</summary>
