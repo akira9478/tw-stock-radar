@@ -58,6 +58,7 @@ jobs:
               DRAFT_FLAG="--draft"
             fi
             gh release create "${TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
               --target "${GITHUB_SHA}" \
               --title "TW-Stock-Radar ${TAG}" \
               --notes "跨平台台股多空動能與籌碼漏斗分析桌面版（已內建獨立分析引擎，免安裝 Python 即可執行）。" \
