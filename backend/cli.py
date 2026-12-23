@@ -124,7 +124,7 @@ def daily(
 
 @app.command()
 def sync(
-    years: int = typer.Option(2, "--years", "-y", help="歷史 K 線補齊年數"),
+    years: Optional[int] = typer.Option(None, "--years", "-y", help="歷史 K 線補齊年數（未指定時讀取 config.yaml）"),
     demo: bool = typer.Option(False, "--demo", help="寫入離線 Demo 測試歷史庫"),
     config: Optional[Path] = typer.Option(None, "--config", "-c", help="自訂 config.yaml 路徑"),
     json_progress: bool = typer.Option(
@@ -148,7 +148,7 @@ def sync(
 
 @app.command()
 def backtest(
-    years: int = typer.Option(2, "--years", "-y", help="回測年數（預設 2 年）"),
+    years: Optional[int] = typer.Option(None, "--years", "-y", help="回測年數（未指定時讀取 config.yaml）"),
     demo: bool = typer.Option(False, "--demo", help="使用內建 Demo 資料集執行回測"),
     config: Optional[Path] = typer.Option(None, "--config", "-c", help="自訂 config.yaml 路徑"),
     json_progress: bool = typer.Option(
@@ -215,11 +215,11 @@ def menu(
         elif choice == "2":
             daily(demo=False, skip_network=False, config=config, json_progress=False)
         elif choice == "3":
-            sync(years=2, demo=False, config=config, json_progress=False)
+            sync(years=None, demo=False, config=config, json_progress=False)
         elif choice == "4":
             backtest(years=2, demo=True, config=config, json_progress=False)
         elif choice == "5":
-            backtest(years=2, demo=False, config=config, json_progress=False)
+            backtest(years=None, demo=False, config=config, json_progress=False)
 
 
 if __name__ == "__main__":

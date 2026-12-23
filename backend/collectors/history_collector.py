@@ -5,7 +5,9 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import random
+import tempfile
 import time
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -261,6 +263,10 @@ class HistoryCollector:
         """Download up to 50 Taiwan stocks in a single yfinance batch call."""
         try:
             import yfinance as yf
+            if hasattr(yf, "set_tz_cache_location"):
+                tz_dir = Path(tempfile.gettempdir()) / "tw_stock_radar_yf_cache"
+                tz_dir.mkdir(parents=True, exist_ok=True)
+                yf.set_tz_cache_location(str(tz_dir))
         except Exception as exc:
             logger.warning("yfinance batch unavailable (%s); falling back to Yahoo v8/FinMind.", exc)
             return {}

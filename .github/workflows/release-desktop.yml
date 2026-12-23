@@ -4,10 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "選填：輸入版本號（例如 v1.0.0）會自動建立 Release 並附上三平台安裝檔；留空則僅產出 Artifacts"
+        description: "選填：輸入新版本號（例如 v1.0.1），會自動建立新 Tag 與 Release 並同步安裝檔版號；留空僅產出 Artifacts"
         required: false
         default: ""
         type: string
+      draft:
+        description: "建立為草稿 Release（取消勾選則直接正式發布並立即顯示新 Tag）"
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
@@ -16,7 +21,55 @@ permissions:
   contents: write
 
 jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.prep.outputs.tag }}
+      semver: ${{ steps.prep.outputs.semver }}
+      release_id: ${{ steps.prep.outputs.release_id }}
+    steps:
+      - name: Resolve tag & create single GitHub Release
+        id: prep
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG=""
+          fi
+
+          SEMVER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
+
+          if [[ -z "${TAG}" ]]; then
+            echo "release_id=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Reuse existing release if present; otherwise create one cleanly before matrix fans out
+          REL_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.tag_name==\"${TAG}\") | .id" | head -n 1 || true)
+          if [[ -z "${REL_ID}" ]]; then
+            DRAFT_FLAG=""
+            if [[ "${{ inputs.draft }}" == "true" ]]; then
+              DRAFT_FLAG="--draft"
+            fi
+            gh release create "${TAG}" \
+              --target "${GITHUB_SHA}" \
+              --title "TW-Stock-Radar ${TAG}" \
+              --notes "跨平台台股多空動能與籌碼漏斗分析桌面版（已內建獨立分析引擎，免安裝 Python 即可執行）。" \
+              ${DRAFT_FLAG}
+            REL_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.tag_name==\"${TAG}\") | .id" | head -n 1)
+          fi
+
+          echo "Resolved release_id=${REL_ID} for tag=${TAG}"
+          echo "release_id=${REL_ID}" >> "$GITHUB_OUTPUT"
+
   build-desktop:
+    needs: prepare-release
     strategy:
       fail-fast: false
       matrix:
@@ -34,18 +87,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve release tag
-        id: meta
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          elif [[ -n "${{ inputs.release_tag }}" ]]; then
-            echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
         with:
@@ -62,6 +103,26 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+
+      - name: Sync Tauri installer version with release tag
+        if: needs.prepare-release.outputs.semver != ''
+        shell: bash
+        env:
+          SEMVER: ${{ needs.prepare-release.outputs.semver }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = process.env.SEMVER;
+            if (!/^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/.test(v)) {
+              console.log("Skipping version sync (not SemVer):", v);
+              process.exit(0);
+            }
+            const confPath = "src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+            conf.version = v;
+            fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + "\n");
+            console.log("Synced src-tauri/tauri.conf.json version ->", v);
+          '
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -88,18 +149,14 @@ jobs:
           PYTHONIOENCODING: "utf-8"
         run: python backend/build_sidecar.py
 
-      - name: Build Tauri installers (and attach to Release when tag is set)
+      - name: Build Tauri installers & attach to Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tauriScript: npx @tauri-apps/cli@2
           args: --config src-tauri/tauri.release.conf.json
-          tagName: ${{ steps.meta.outputs.tag }}
-          releaseName: ${{ steps.meta.outputs.tag != '' && format('TW-Stock-Radar {0}', steps.meta.outputs.tag) || '' }}
-          releaseBody: "跨平台台股多空動能與籌碼漏斗分析桌面版（已內建獨立分析引擎，免安裝 Python 即可執行）。"
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.prepare-release.outputs.release_id }}
 
       - name: List generated bundle files
         shell: bash
