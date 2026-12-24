@@ -17,8 +17,13 @@ if str(BACKEND_DIR) not in sys.path:
 
 from backtest.engine import PortfolioBacktester
 from collectors.demo_data import seed_demo_database
+from collectors.exright_collector import ExRightCollector
 from collectors.history_collector import HistoryCollector
 from collectors.http_client import RateLimitedHttpClient
+from collectors.industry_flows_collector import (
+    IndustryAndFlowsCollector,
+    seed_demo_industries_and_flows,
+)
 from collectors.macro_collector import MacroCollector, seed_demo_macro_series
 from collectors.market_collector import MarketCollector
 from collectors.tdcc_collector import TdccCollector, seed_demo_tdcc
@@ -151,6 +156,14 @@ def run_sync_history(
         batch_size=batch_size,
         batch_delay_range=batch_delay,
     )
+    try:
+        ind_flows = IndustryAndFlowsCollector(db=db, http=http, progress_cb=progress_cb)
+        ind_flows.sync_industries(force=False)
+        recent_dates = db.get_trade_dates(limit=70)
+        if recent_dates:
+            ind_flows.sync_market_daily_flows(recent_dates, max_backfill_days=70)
+    except Exception as exc:
+        logging.warning("Industry/flows backfill failed (non-fatal): %s", exc)
     coverage = db.get_history_coverage_stats()
     if progress_cb:
         progress_cb(
@@ -217,11 +230,26 @@ def run_daily_pipeline(
         latest_date = seed_demo_database(db, trading_days=120)
         seed_demo_macro_series(db, db.get_trade_dates())
         seed_demo_tdcc(db, latest_date)
+        seed_demo_industries_and_flows(db, db.get_trade_dates())
     else:
         if not skip_network:
             http = _build_http_client(cfg)
             market = MarketCollector(db=db, http=http, progress_cb=progress_cb)
             market.sync_daily_market()
+            latest_after_mkt = db.get_latest_trade_date()
+            if latest_after_mkt:
+                try:
+                    ExRightCollector(db=db, http=http, progress_cb=progress_cb).sync_and_apply_for_date(latest_after_mkt)
+                except Exception as exc:
+                    logging.warning("Ex-dividend/ex-rights adjustment skipped (non-fatal): %s", exc)
+            try:
+                ind_flows = IndustryAndFlowsCollector(db=db, http=http, progress_cb=progress_cb)
+                ind_flows.sync_industries(force=False)
+                recent_dates = db.get_trade_dates(limit=65)
+                if recent_dates:
+                    ind_flows.sync_market_daily_flows(recent_dates, max_backfill_days=5)
+            except Exception as exc:
+                logging.warning("Industry/flows daily sync failed (non-fatal): %s", exc)
             try:
                 TdccCollector(db=db, http=http, progress_cb=progress_cb).sync_latest_weekly()
             except Exception as exc:

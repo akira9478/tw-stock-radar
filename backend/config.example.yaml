@@ -88,6 +88,21 @@ strategies:
     enabled: true
     max_k_value: 75.0
     volume_multiplier: 1.1
+  ma60_reclaim:
+    enabled: true
+    volume_multiplier: 1.3
+    min_change_pct: 1.5
+  oversold_dip_rebound:
+    enabled: true
+    max_rsi14: 34.0
+    min_negative_bias20_pct: -0.075
+  sector_ignition:
+    enabled: true
+    min_sector_members: 5
+    min_sector_avg_change_pct: 1.4
+    min_sector_strong_ratio: 0.35
+    min_stock_change_pct: 2.5
+    volume_multiplier: 1.4
   breakdown_volume:
     enabled: true
     ma_window: 20
@@ -108,6 +123,12 @@ strategies:
     min_next_day_trader_ratio: 0.18
     limit_up_threshold_pct: 9.2
 
+# 自訂細族群／題材概念表（選填，至少 3 檔即可成組；會自動納入「產業族群點火」判斷與介面標籤）
+custom_themes:
+  CoWoS封裝: ["2330", "3711", "3131", "3583", "6187", "6640"]
+  矽光子CPO: ["3450", "3363", "3081", "4979", "6442", "3163"]
+  AI伺服器: ["2382", "3231", "6669", "2317", "2356", "2376"]
+
 # 1,000 萬全自動資金水位模擬倉設定
 paper_portfolio:
   initial_capital: 10000000        # 預設 1,000 萬台幣
@@ -120,6 +141,10 @@ paper_portfolio:
   take_profit_pct: 0.15            # 預設停利 +15%
   stop_loss_atr_mult: 2.0          # ATR 停損參考倍數
   enable_ma20_exit: true           # 收盤跌破 20 日均線執行風控平倉
+  enable_swap: true                # 滿水位時自動將持有逾 5 日之弱勢股弱換強
+  swap_min_score: 2.8
+  swap_min_hold_days: 5
+  swap_max_laggard_pnl_pct: -0.02
 
 # 歷史投資組合回測引擎設定
 backtest:
@@ -153,11 +178,13 @@ exporters:
     webhook_url: ""
     auth_token: ""
 
-# 擴充通知插件（無頭 K 線圖生成 ＋ 推播）
+# 擴充通知插件（無頭 3 張總覽卡：水位情緒 / 模擬倉 / 選股佇列 ＋ 推播）
 plugins:
   notifier:
     enabled: false
-    max_charts: 5
+    send_individual_charts: false  # false = 每次只發 3 張總覽卡（合併一則訊息），不洗版個股 K 線圖
+    weekly_review_card: true       # 每週最後交易日自動加附第 4 張淨值曲線與本週複盤圖（自動適應假日）
+    max_charts: 5                  # 僅於 send_individual_charts: true 時生效
     telegram:
       enabled: false
       bot_token: ""                # 環境變數 TW_RADAR_TG_BOT_TOKEN

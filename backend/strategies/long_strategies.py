@@ -458,6 +458,256 @@ class MacdKdTurnLongStrategy(BaseStrategy):
         )
 
 
+class MA60ReclaimStrategy(BaseStrategy):
+    """季線收復轉強（純價量：近 5 日曾處季線之下，今日帶量紅 K 正式收復 MA60）."""
+
+    strategy_id = "ma60_reclaim"
+    strategy_name = "季線收復轉強"
+    strategy_category = "季線收復"
+    direction = "LONG"
+
+    def evaluate(
+        self, symbol: str, name: str, df: pd.DataFrame
+    ) -> Optional[StrategySignal]:
+        vol_mult = float(self.params.get("volume_multiplier", 1.3))
+        min_chg = float(self.params.get("min_change_pct", 1.5))
+        if len(df) < 62:
+            return None
+
+        latest = df.iloc[-1]
+        prev = df.iloc[-2]
+        prev_5 = df.iloc[-6:-1]
+        if pd.isna(latest.get("ma60")) or pd.isna(prev.get("ma60")) or pd.isna(latest.get("vol_ma5")):
+            return None
+
+        close_p = float(latest["close"])
+        open_p = float(latest["open"])
+        ma20 = float(latest.get("ma20", close_p) or close_p)
+        ma60 = float(latest["ma60"])
+        prev_close = float(prev["close"])
+        prev_ma60 = float(prev["ma60"])
+        vol_ma5 = float(latest["vol_ma5"])
+        if ma60 <= 0 or vol_ma5 <= 0:
+            return None
+
+        vol_ratio = float(latest["volume"]) / vol_ma5
+        chg_pct = float(latest.get("change_pct", 0.0))
+
+        was_below_ma60 = bool((prev_5["close"] < prev_5["ma60"]).any()) and prev_close <= prev_ma60 * 1.005
+        reclaimed = close_p > ma60 and close_p > open_p and close_p >= ma20 * 0.99
+        if not (was_below_ma60 and reclaimed and vol_ratio >= vol_mult and chg_pct >= min_chg):
+            return None
+
+        atr = float(latest.get("atr14", close_p * 0.03) or close_p * 0.03)
+        prev_high = float(latest.get("high_20_prev", close_p * 1.04) or close_p * 1.04)
+        reasons = [
+            f"收盤價 ({close_p:.1f}) 以實體紅 K 正式收復 60 日季線生命線 ({ma60:.1f})",
+            f"成交量放大至 5 日均量的 {vol_ratio:.1f} 倍，中長線資金表態翻多",
+            f"以季線 ({ma60:.1f}) 作為清楚波段防守位，風險報酬比明確",
+        ]
+        trigger_rules = [
+            {"label": "帶量收復季線 MA60", "actual": f"{close_p:.2f}（前收 {prev_close:.2f}）", "threshold": f"> MA60 ({ma60:.2f}) 且收紅 K"},
+            {"label": "翻多量能確認", "actual": f"{vol_ratio:.2f}x（+{chg_pct:.1f}%）", "threshold": f">= {vol_mult:.1f}x 且 >= +{min_chg:.1f}%"},
+        ]
+        return StrategySignal(
+            symbol=symbol,
+            name=name,
+            direction="LONG",
+            strategy_id=self.strategy_id,
+            strategy_name=self.strategy_name,
+            strategy_category=self.strategy_category,
+            trade_date=str(latest["trade_date"]),
+            close_price=close_p,
+            change_percent=chg_pct,
+            reasons=reasons,
+            trigger_rules=trigger_rules,
+            reference_levels={
+                "breakout_level": prev_high,
+                "support_ma20": min(ma20, ma60),
+                "atr_risk_level": max(0.01, min(ma60 * 0.97, close_p - 2.0 * atr)),
+            },
+            score=round(1.5 + vol_ratio * 0.6 + chg_pct / 6.0, 2),
+        )
+
+
+class OversoldDipReboundStrategy(BaseStrategy):
+    """急跌乖離止跌（純價量急跌抄底桶：RSI14<=34 或負乖離<=-7.5% 且今日收紅／長下影線止跌）."""
+
+    strategy_id = "oversold_dip_rebound"
+    strategy_name = "急跌乖離止跌"
+    strategy_category = "急跌反彈"
+    direction = "LONG"
+
+    def evaluate(
+        self, symbol: str, name: str, df: pd.DataFrame
+    ) -> Optional[StrategySignal]:
+        max_rsi = float(self.params.get("max_rsi14", 34.0))
+        min_neg_bias = float(self.params.get("min_negative_bias20_pct", -0.075))
+        if len(df) < 35:
+            return None
+
+        latest = df.iloc[-1]
+        if pd.isna(latest.get("rsi14")) or pd.isna(latest.get("ma_bias20_pct")):
+            return None
+
+        close_p = float(latest["close"])
+        open_p = float(latest["open"])
+        high_p = float(latest["high"])
+        low_p = float(latest["low"])
+        rsi14 = float(latest["rsi14"])
+        bias20 = float(latest["ma_bias20_pct"])
+        ma20 = float(latest.get("ma20", close_p * 1.08) or close_p * 1.08)
+        chg_pct = float(latest.get("change_pct", 0.0))
+
+        is_oversold = (rsi14 <= max_rsi) or (bias20 <= min_neg_bias)
+        rng = max(high_p - low_p, 1e-6)
+        lower_wick_ratio = (min(open_p, close_p) - low_p) / rng
+        stabilized = (close_p > open_p and chg_pct >= 0.3) or (lower_wick_ratio >= 0.45 and close_p >= low_p + rng * 0.5)
+
+        if not (is_oversold and stabilized):
+            return None
+
+        atr = float(latest.get("atr14", close_p * 0.035) or close_p * 0.035)
+        reasons = [
+            f"短線急跌進入超賣區（RSI14={rsi14:.1f}、月線乖離 {bias20 * 100:.1f}%），具備乖離修復空間",
+            (
+                f"盤中留長下影線（下影佔振幅 {lower_wick_ratio * 100:.0f}%）獲低接買盤承接"
+                if lower_wick_ratio >= 0.45
+                else f"今日低檔收紅止跌（漲幅 {chg_pct:+.1f}%），短線賣壓明顯減輕"
+            ),
+            f"歸類為獨立「急跌反彈」桶，嚴守今日低點 ({low_p:.1f}) 下方停損控管",
+        ]
+        trigger_rules = [
+            {"label": "短線超賣／負乖離", "actual": f"RSI {rsi14:.1f} / 乖離 {bias20*100:.1f}%", "threshold": f"RSI <= {max_rsi:.0f} 或乖離 <= {min_neg_bias*100:.1f}%"},
+            {"label": "低檔止跌 K 棒確認", "actual": f"收 {close_p:.2f}（下影 {lower_wick_ratio*100:.0f}%）", "threshold": "收紅止跌或長下影線 >= 45%"},
+        ]
+        return StrategySignal(
+            symbol=symbol,
+            name=name,
+            direction="LONG",
+            strategy_id=self.strategy_id,
+            strategy_name=self.strategy_name,
+            strategy_category=self.strategy_category,
+            trade_date=str(latest["trade_date"]),
+            close_price=close_p,
+            change_percent=chg_pct,
+            reasons=reasons,
+            trigger_rules=trigger_rules,
+            reference_levels={
+                "breakout_level": ma20,
+                "support_ma20": low_p,
+                "atr_risk_level": max(0.01, min(low_p * 0.985, close_p - 1.8 * atr)),
+            },
+            score=round(max(1.2, (40.0 - rsi14) / 10.0 + abs(min(0.0, bias20)) * 12.0), 2),
+        )
+
+
+class SectorIgnitionStrategy(BaseStrategy):
+    """產業族群點火（純價量＋官方產業別：所屬產業集體轉強，挑出族群內帶量領漲強勢股）."""
+
+    strategy_id = "sector_ignition"
+    strategy_name = "產業族群點火"
+    strategy_category = "產業點火"
+    direction = "LONG"
+
+    def evaluate(
+        self, symbol: str, name: str, df: pd.DataFrame
+    ) -> Optional[StrategySignal]:
+        # Evaluated via evaluate_with_sector when market-wide industry breadth context is available
+        return None
+
+    def evaluate_with_sector(
+        self,
+        symbol: str,
+        name: str,
+        df: pd.DataFrame,
+        sector_info: Optional[Dict[str, Any]],
+        extra_groups: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[StrategySignal]:
+        min_members = int(self.params.get("min_sector_members", 5))
+        min_custom_members = int(self.params.get("min_custom_theme_members", 3))
+        min_sec_avg = float(self.params.get("min_sector_avg_change_pct", 1.4))
+        min_sec_up = float(self.params.get("min_sector_strong_ratio", 0.35))
+        min_chg = float(self.params.get("min_stock_change_pct", 2.5))
+        vol_mult = float(self.params.get("volume_multiplier", 1.4))
+
+        if len(df) < 25:
+            return None
+
+        candidates: List[Dict[str, Any]] = []
+        if sector_info:
+            candidates.append(sector_info)
+        if extra_groups:
+            candidates.extend(extra_groups)
+
+        # Pick the strongest ignited group (official industry or user custom theme)
+        best_group: Optional[Dict[str, Any]] = None
+        for grp in candidates:
+            is_custom = bool(grp.get("is_custom", False))
+            req_n = min_custom_members if is_custom else min_members
+            cnt = int(grp.get("count", 0))
+            g_name = str(grp.get("industry_name", "")).strip()
+            g_avg = float(grp.get("avg_change_pct", 0.0))
+            g_strong = float(grp.get("strong_ratio", 0.0))
+            if not g_name or cnt < req_n or g_avg < min_sec_avg or g_strong < min_sec_up:
+                continue
+            if best_group is None or g_avg > float(best_group.get("avg_change_pct", -999.0)):
+                best_group = grp
+
+        if best_group is None:
+            return None
+
+        sec_avg = float(best_group["avg_change_pct"])
+        sec_strong = float(best_group["strong_ratio"])
+        sec_name = str(best_group["industry_name"])
+        grp_tag = "自訂細族群" if best_group.get("is_custom") else "官方產業"
+
+        latest = df.iloc[-1]
+        close_p = float(latest["close"])
+        open_p = float(latest["open"])
+        ma20 = float(latest.get("ma20", 0.0) or 0.0)
+        vol_ma5 = float(latest.get("vol_ma5", 0.0) or 0.0)
+        chg_pct = float(latest.get("change_pct", 0.0))
+        if ma20 <= 0 or vol_ma5 <= 0:
+            return None
+
+        vol_ratio = float(latest["volume"]) / vol_ma5
+        if not (close_p > open_p and close_p > ma20 and chg_pct >= min_chg and vol_ratio >= vol_mult):
+            return None
+
+        atr = float(latest.get("atr14", close_p * 0.03) or close_p * 0.03)
+        prev_high = float(latest.get("high_20_prev", close_p * 1.02) or close_p * 1.02)
+        reasons = [
+            f"所屬{grp_tag}【{sec_name}】今日族群點火（共 {int(best_group['count'])} 檔，平均漲幅 {sec_avg:+.1f}%、{sec_strong * 100:.0f}% 個股同步強勢）",
+            f"個股帶量領漲 +{chg_pct:.1f}%（5 日量比 {vol_ratio:.1f}x）且站穩月線 ({ma20:.1f}) 之上",
+            "屬資金集中輪動之主流族群領頭股，延續性優於單兵作戰",
+        ]
+        trigger_rules = [
+            {"label": f"{grp_tag}集體轉強（{sec_name}）", "actual": f"均漲 {sec_avg:+.1f}% / 強勢佔 {sec_strong*100:.0f}%", "threshold": f">= +{min_sec_avg:.1f}% 且 >= {min_sec_up*100:.0f}%"},
+            {"label": "領頭股放量上攻", "actual": f"+{chg_pct:.1f}% / {vol_ratio:.2f}x", "threshold": f">= +{min_chg:.1f}% 且 >= {vol_mult:.1f}x"},
+            {"label": "站穩月線結構", "actual": f"{close_p:.2f}", "threshold": f"> MA20 ({ma20:.2f})"},
+        ]
+        return StrategySignal(
+            symbol=symbol,
+            name=name,
+            direction="LONG",
+            strategy_id=self.strategy_id,
+            strategy_name=self.strategy_name,
+            strategy_category=self.strategy_category,
+            trade_date=str(latest["trade_date"]),
+            close_price=close_p,
+            change_percent=chg_pct,
+            reasons=reasons,
+            trigger_rules=trigger_rules,
+            reference_levels={
+                "breakout_level": prev_high,
+                "support_ma20": ma20,
+                "atr_risk_level": max(0.01, close_p - 2.0 * atr),
+            },
+            score=round(vol_ratio + sec_avg * 0.5 + chg_pct / 5.0, 2),
+        )
+
+
 def _count_consecutive_positive(series: pd.Series) -> int:
     count = 0
     for val in reversed(series.tolist()):

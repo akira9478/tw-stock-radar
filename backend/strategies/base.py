@@ -54,6 +54,8 @@ class StrategySignal:
     chip_analysis: Dict[str, Any] = field(default_factory=dict)
     kline: List[List[Any]] = field(default_factory=list)  # [[date, open, high, low, close, volume], ...]
     market: str = "TWSE"
+    industry_name: str = ""
+    theme_names: List[str] = field(default_factory=list)
     bucket: str = "momentum"
     bucket_label: str = "動能"
     avg_turnover_5: float = 0.0
@@ -96,6 +98,10 @@ class StrategySignal:
                 k: round(float(v), 2) for k, v in self.reference_levels.items()
             },
         }
+        if self.industry_name:
+            payload["industry_name"] = self.industry_name
+        if self.theme_names:
+            payload["theme_names"] = self.theme_names
         if self.trigger_rules:
             payload["trigger_rules"] = self.trigger_rules
         if self.technical_snapshot:

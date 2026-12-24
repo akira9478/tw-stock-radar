@@ -166,6 +166,24 @@ CREATE TABLE IF NOT EXISTS tdcc_holdings (
     PRIMARY KEY (symbol, data_date)
 );
 CREATE INDEX IF NOT EXISTS idx_tdcc_holdings_date ON tdcc_holdings(data_date);
+
+CREATE TABLE IF NOT EXISTS market_daily_flows (
+    trade_date TEXT PRIMARY KEY,
+    foreign_net_twd REAL NOT NULL DEFAULT 0.0,
+    market_turnover_twd REAL NOT NULL DEFAULT 0.0,
+    margin_balance_twd REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS ex_dividend_events (
+    symbol TEXT NOT NULL,
+    ex_date TEXT NOT NULL,
+    prev_close REAL NOT NULL,
+    ref_price REAL NOT NULL,
+    adj_factor REAL NOT NULL,
+    event_type TEXT NOT NULL DEFAULT '',
+    applied_at TEXT NOT NULL,
+    PRIMARY KEY (symbol, ex_date)
+);
 """
 
 
@@ -209,6 +227,22 @@ class RadarDatabase:
             if "bucket" not in p_cols:
                 conn.execute(
                     "ALTER TABLE paper_pending_orders ADD COLUMN bucket TEXT NOT NULL DEFAULT 'momentum'"
+                )
+            s_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(stocks)").fetchall()
+            }
+            if "industry_code" not in s_cols:
+                conn.execute(
+                    "ALTER TABLE stocks ADD COLUMN industry_code TEXT NOT NULL DEFAULT ''"
+                )
+            if "industry_name" not in s_cols:
+                conn.execute(
+                    "ALTER TABLE stocks ADD COLUMN industry_name TEXT NOT NULL DEFAULT ''"
+                )
+            if "is_electronics" not in s_cols:
+                conn.execute(
+                    "ALTER TABLE stocks ADD COLUMN is_electronics INTEGER NOT NULL DEFAULT 0"
                 )
 
     # ------------------------------------------------------------------
@@ -658,6 +692,199 @@ class RadarDatabase:
             "holders_400_plus": int(cur["holders_400_plus"]),
             "total_holders": int(cur["total_holders"]),
         }
+
+    # ------------------------------------------------------------------
+    # Industry Classification & Market-Wide Flows Helpers
+    # ------------------------------------------------------------------
+    def update_stock_industries(self, rows: List[Tuple[str, str, int, str]]) -> int:
+        """Update (industry_code, industry_name, is_electronics, symbol) on stocks table."""
+        if not rows:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                UPDATE stocks
+                SET industry_code=?, industry_name=?, is_electronics=?
+                WHERE symbol=?
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def upsert_market_daily_flows(
+        self, rows: List[Tuple[str, float, float, float]]
+    ) -> int:
+        if not rows:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO market_daily_flows (
+                    trade_date, foreign_net_twd, market_turnover_twd, margin_balance_twd
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(trade_date) DO UPDATE SET
+                    foreign_net_twd=excluded.foreign_net_twd,
+                    market_turnover_twd=excluded.market_turnover_twd,
+                    margin_balance_twd=excluded.margin_balance_twd
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def get_existing_flow_dates(self) -> set[str]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT trade_date FROM market_daily_flows").fetchall()
+            return {str(r["trade_date"]) for r in rows}
+
+    def get_market_daily_flows_df(self, end_date: Optional[str] = None) -> pd.DataFrame:
+        sql = "SELECT * FROM market_daily_flows"
+        params: List[Any] = []
+        if end_date:
+            sql += " WHERE trade_date <= ?"
+            params.append(end_date)
+        sql += " ORDER BY trade_date ASC"
+        with self.connect() as conn:
+            return pd.read_sql_query(sql, conn, params=params)
+
+    def get_total_turnover_for_date(self, trade_date: str) -> float:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(turnover), 0.0) AS t FROM daily_prices WHERE trade_date=?",
+                (trade_date,),
+            ).fetchone()
+            return float(row["t"]) if row and row["t"] is not None else 0.0
+
+    def get_paper_account_history(self, limit: int = 90) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM (
+                    SELECT * FROM paper_account ORDER BY trade_date DESC LIMIT ?
+                ) ORDER BY trade_date ASC
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_closed_trades_between(self, start_date: str, end_date: str) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM paper_trades
+                WHERE status='CLOSED' AND exit_date >= ? AND exit_date <= ?
+                ORDER BY exit_date ASC, trade_id ASC
+                """,
+                (start_date, end_date),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Ex-Dividend / Ex-Rights Idempotent Adjustment Helpers
+    # ------------------------------------------------------------------
+    def has_ex_dividend_applied(self, symbol: str, ex_date: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM ex_dividend_events WHERE symbol=? AND ex_date=?",
+                (symbol, ex_date),
+            ).fetchone()
+            return row is not None
+
+    def apply_ex_dividend_adjustment(
+        self,
+        symbol: str,
+        ex_date: str,
+        prev_close: float,
+        ref_price: float,
+        event_type: str,
+        applied_at: str,
+    ) -> Dict[str, Any]:
+        """Idempotently backward-adjust historical OHLC (`trade_date < ex_date`) AND open paper positions
+        by `adj_factor = ref_price / prev_close` so neither backtests nor stop-loss defenses distort on ex-date.
+        """
+        if prev_close <= 0 or ref_price <= 0:
+            return {"applied": False}
+        adj_factor = ref_price / prev_close
+        # Sanity guard: ignore degenerate/extreme malformed factors
+        if not (0.20 <= adj_factor <= 0.9995):
+            return {"applied": False}
+
+        with self.connect() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM ex_dividend_events WHERE symbol=? AND ex_date=?",
+                (symbol, ex_date),
+            ).fetchone()
+            if exists:
+                return {"applied": False}
+
+            # 1. Record event first (guarantees idempotency)
+            conn.execute(
+                """
+                INSERT INTO ex_dividend_events (
+                    symbol, ex_date, prev_close, ref_price, adj_factor, event_type, applied_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    symbol,
+                    ex_date,
+                    round(prev_close, 4),
+                    round(ref_price, 4),
+                    round(adj_factor, 6),
+                    event_type,
+                    applied_at,
+                ),
+            )
+
+            # 2. Backward-adjust historical daily_prices prior to ex_date
+            cur_p = conn.execute(
+                """
+                UPDATE daily_prices
+                SET open = ROUND(open * ?, 2),
+                    high = ROUND(high * ?, 2),
+                    low = ROUND(low * ?, 2),
+                    close = ROUND(close * ?, 2)
+                WHERE symbol = ? AND trade_date < ?
+                """,
+                (adj_factor, adj_factor, adj_factor, adj_factor, symbol, ex_date),
+            )
+
+            # 3. Adjust any OPEN paper_trades entered before ex_date (preserves total value & prevents false stop-out)
+            open_rows = conn.execute(
+                """
+                SELECT trade_id, entry_price, shares, stop_loss_price, take_profit_price, entry_reason
+                FROM paper_trades
+                WHERE symbol = ? AND status = 'OPEN' AND entry_date < ?
+                """,
+                (symbol, ex_date),
+            ).fetchall()
+
+            adjusted_trades = 0
+            for tr in open_rows:
+                new_entry = round(float(tr["entry_price"]) * adj_factor, 2)
+                new_stop = round(float(tr["stop_loss_price"]) * adj_factor, 2)
+                new_tp = round(float(tr["take_profit_price"]) * adj_factor, 2)
+                new_shares = max(1, int(round(int(tr["shares"]) / adj_factor)))
+                note = f"（已依 {ex_date} 除權息係數 {adj_factor:.4f} 自動還原進場與防守價）"
+                reason = str(tr["entry_reason"])
+                if note not in reason:
+                    reason = reason + note
+                conn.execute(
+                    """
+                    UPDATE paper_trades
+                    SET entry_price = ?, shares = ?, stop_loss_price = ?, take_profit_price = ?, entry_reason = ?
+                    WHERE trade_id = ?
+                    """,
+                    (new_entry, new_shares, new_stop, new_tp, reason, int(tr["trade_id"])),
+                )
+                adjusted_trades += 1
+
+            return {
+                "applied": True,
+                "prices_updated": cur_p.rowcount,
+                "trades_adjusted": adjusted_trades,
+                "adj_factor": round(adj_factor, 6),
+            }
 
     # ------------------------------------------------------------------
     # Paper Portfolio Helpers

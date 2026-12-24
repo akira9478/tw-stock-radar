@@ -197,16 +197,19 @@ class MarketCollector:
             dt_payload = self.http.get_json(TPEX_DAY_TRADE_URL)
             if isinstance(dt_payload, list):
                 for item in dt_payload:
-                    code = str(item.get("SecuritiesCompanyCode", "")).strip()
+                    norm = {str(k).strip(): v for k, v in item.items()} if isinstance(item, dict) else {}
+                    code = str(norm.get("SecuritiesCompanyCode") or norm.get("Code") or norm.get("代號") or "").strip()
                     if code:
                         day_trade_map[code] = _to_int(
-                            item.get("DayTradingVolume")
-                            or item.get("TradingShares")
-                            or item.get("Volume")
+                            norm.get("DayTradingVolume")
+                            or norm.get("TradingShares")
+                            or norm.get("現股當沖成交股數")
+                            or norm.get("Volume")
                             or 0
                         )
         except Exception as exc:
-            logger.warning("TPEx day-trade endpoint skipped: %s", exc)
+            # TPEx OpenAPI does not always expose an individual-stock day-trade JSON endpoint
+            logger.debug("TPEx day-trade endpoint unavailable (expected on some TPEx OpenAPI revisions): %s", exc)
 
         stocks_rows: List[Tuple[str, str, str, int, int, str]] = []
         price_rows: List[Tuple[str, str, float, float, float, float, int, float, float, int]] = []
@@ -285,15 +288,77 @@ class MarketCollector:
     def _collect_tpex_institutional(self, trade_date: str) -> int:
         payload = self.http.get_json(TPEX_INST_URL)
         rows: List[Tuple[str, str, int, int, int]] = []
+        sample_keys: List[str] = []
+
+        def _pick_val(norm: Dict[str, Any], candidates: Tuple[str, ...], contains_all: Tuple[str, ...] = ()) -> int:
+            for k in candidates:
+                if k in norm:
+                    return _to_int(norm[k])
+            if contains_all:
+                for k, v in norm.items():
+                    if all(tok in k for tok in contains_all):
+                        return _to_int(v)
+            return 0
+
         for item in payload if isinstance(payload, list) else []:
-            symbol = str(item.get("SecuritiesCompanyCode", "")).strip()
+            if not isinstance(item, dict):
+                continue
+            norm = {str(k).strip(): v for k, v in item.items()}
+            if not sample_keys:
+                sample_keys = list(norm.keys())[:12]
+
+            symbol = str(
+                norm.get("SecuritiesCompanyCode")
+                or norm.get("Code")
+                or norm.get("代號")
+                or norm.get("證券代號")
+                or ""
+            ).strip()
             if not _is_regular_tw_stock(symbol):
                 continue
-            actual_date = _roc_to_iso(item.get("Date", trade_date)) if item.get("Date") else trade_date
-            foreign_net = _to_int(item.get("ForeignInvestorsIncludeMainlandAreaDifferences"))
-            trust_net = _to_int(item.get("SecuritiesInvestmentTrustCompaniesDifferences"))
-            dealer_net = _to_int(item.get("DealersDifferences"))
+
+            raw_d = norm.get("Date") or norm.get("日期") or norm.get("資料日期")
+            actual_date = _roc_to_iso(raw_d) if raw_d else trade_date
+            # Align with target trade_date when TPEx snapshot is for today's trading session
+            if not actual_date:
+                actual_date = trade_date
+
+            foreign_net = _pick_val(
+                norm,
+                (
+                    "ForeignInvestorsIncludeMainlandAreaDifferences",
+                    "ForeignInvestorsIncludeMainlandAreaNet",
+                    "外資及陸資(不含外資自營商)-買賣超股數",
+                    "外資及陸資-買賣超股數",
+                    "外資及陸資合計-買賣超股數",
+                ),
+                ("外資", "買賣超"),
+            )
+            trust_net = _pick_val(
+                norm,
+                (
+                    "SecuritiesInvestmentTrustCompaniesDifferences",
+                    "SecuritiesInvestmentTrustCompaniesNet",
+                    "投信-買賣超股數",
+                ),
+                ("投信", "買賣超"),
+            )
+            dealer_net = _pick_val(
+                norm,
+                (
+                    "DealersDifferences",
+                    "DealersNet",
+                    "自營商-買賣超股數",
+                    "自營商合計-買賣超股數",
+                ),
+                ("自營商", "買賣超"),
+            )
             rows.append((symbol, actual_date, foreign_net, trust_net, dealer_net))
+
+        if not rows and sample_keys:
+            logger.warning("TPEx institutional parsed 0 rows; sample keys: %s", sample_keys)
+        else:
+            logger.info("TPEx institutional collected %d rows", len(rows))
         return self.db.upsert_institutional(rows)
 
     def _collect_twse_margin(self, trade_date: str) -> int:

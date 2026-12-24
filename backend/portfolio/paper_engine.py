@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -35,6 +36,10 @@ class PaperPortfolioEngine:
         self.tax_rate = float(pp.get("tax_rate", 0.003))
         self.take_profit_pct = float(pp.get("take_profit_pct", 0.15))
         self.enable_ma20_exit = bool(pp.get("enable_ma20_exit", True))
+        self.enable_swap = bool(pp.get("enable_swap", True))
+        self.swap_min_score = float(pp.get("swap_min_score", 2.8))
+        self.swap_min_hold_days = int(pp.get("swap_min_hold_days", 5))
+        self.swap_max_laggard_pnl_pct = float(pp.get("swap_max_laggard_pnl_pct", -0.02))
 
     def _calc_fee(self, notional: float) -> float:
         return max(20.0, round(notional * self.fee_rate * self.fee_discount, 2))
@@ -284,13 +289,29 @@ class PaperPortfolioEngine:
                 continue
 
             if cur_exposure >= exposure_cap:
-                self._log_skip(
-                    trade_date,
-                    sig.symbol,
-                    sig.name,
-                    sig.strategy_name,
-                    self._exposure_skip_message(cur_exposure, exposure_cap, weather),
+                # Optional weak-for-strong swap: if new signal has strong conviction and an existing
+                # holding has lagged for >= swap_min_hold_days, queue a T+1 sell on the weakest holding.
+                swapped_out = self._try_queue_weak_swap(
+                    trade_date=trade_date,
+                    open_trades=open_trades,
+                    candidate=sig,
                 )
+                if swapped_out:
+                    self._log_skip(
+                        trade_date,
+                        sig.symbol,
+                        sig.name,
+                        sig.strategy_name,
+                        f"水位已達上限，已觸發弱換強換股：先排隊於 T+1 開盤賣出弱勢股【{swapped_out}】騰出資金。",
+                    )
+                else:
+                    self._log_skip(
+                        trade_date,
+                        sig.symbol,
+                        sig.name,
+                        sig.strategy_name,
+                        self._exposure_skip_message(cur_exposure, exposure_cap, weather),
+                    )
                 continue
 
             chip_nd = sig.chip_analysis.get("next_day_trader_ratio")
@@ -602,6 +623,64 @@ class PaperPortfolioEngine:
             ).fetchone()
         return row is not None
 
+    def _try_queue_weak_swap(
+        self,
+        trade_date: str,
+        open_trades: List[Dict[str, Any]],
+        candidate: StrategySignal,
+    ) -> Optional[str]:
+        """If enabled and candidate score is strong, queue a T+1 SELL on the weakest laggard position."""
+        if not self.enable_swap or float(candidate.score) < self.swap_min_score or not open_trades:
+            return None
+        try:
+            cur_d = dt.date.fromisoformat(trade_date)
+        except ValueError:
+            return None
+
+        weakest: Optional[tuple[float, Dict[str, Any]]] = None
+        for pos in open_trades:
+            tid = int(pos["trade_id"])
+            if self._has_pending_sell(tid):
+                continue
+            try:
+                ent_d = dt.date.fromisoformat(str(pos["entry_date"]))
+            except ValueError:
+                continue
+            if (cur_d - ent_d).days < self.swap_min_hold_days:
+                continue
+            bar = self.db.get_price_bar(str(pos["symbol"]), trade_date)
+            cur_p = float(bar["close"]) if bar else float(pos["entry_price"])
+            ent_p = float(pos["entry_price"])
+            ret = (cur_p - ent_p) / ent_p if ent_p > 0 else 0.0
+            if ret <= self.swap_max_laggard_pnl_pct:
+                if weakest is None or ret < weakest[0]:
+                    weakest = (ret, pos)
+
+        if weakest is None:
+            return None
+
+        ret_val, lag = weakest
+        reason = (
+            f"換股機制：持有已逾 {self.swap_min_hold_days} 日且表現落後（{ret_val * 100:.1f}%），"
+            f"排隊於 T+1 開盤平倉，騰出資金換入高分新訊號【{candidate.symbol} {candidate.name}】。"
+        )
+        self._queue_pending_order(
+            symbol=str(lag["symbol"]),
+            name=str(lag["name"]),
+            direction=str(lag["direction"]),
+            bucket=str(lag.get("bucket") or "momentum"),
+            action="SELL",
+            strategy_id=str(lag["strategy_id"]),
+            strategy_name=str(lag["strategy_name"]),
+            signal_date=trade_date,
+            target_allocation=0.0,
+            stop_loss_price=float(lag["stop_loss_price"]),
+            take_profit_price=float(lag["take_profit_price"]),
+            reason=reason,
+            related_trade_id=int(lag["trade_id"]),
+        )
+        return f"{lag['symbol']} {lag['name']}"
+
     def _has_pending_sell(self, trade_id: int) -> bool:
         with self.db.connect() as conn:
             row = conn.execute(
@@ -643,19 +722,27 @@ class PaperPortfolioEngine:
         )
         drawdown_pct = round((total_equity_val / peak_equity_val) - 1.0, 4) if peak_equity_val > 0 else 0.0
 
-        bucket_label_map = {"momentum": "動能", "dip": "低買", "short": "空方"}
-        bucket_counts: Dict[str, int] = {"momentum": 0, "dip": 0}
+        bucket_label_map = {"momentum": "動能", "dip": "低買", "deep_dip": "急跌", "short": "空方"}
+        bucket_counts: Dict[str, int] = {"momentum": 0, "dip": 0, "deep_dip": 0}
         near_stop_count = 0
+        stocks_meta = self.db.get_all_stocks()
+        elec_mv = 0.0
+        total_open_mv = 0.0
 
         open_positions: List[Dict[str, Any]] = []
         for r in open_rows:
             r_dict = dict(r)
-            bar = self.db.get_price_bar(str(r_dict["symbol"]), trade_date)
+            sym = str(r_dict["symbol"])
+            bar = self.db.get_price_bar(sym, trade_date)
             cur_p = float(bar["close"]) if bar else float(r_dict["entry_price"])
             shares = int(r_dict["shares"])
             entry_p = float(r_dict["entry_price"])
             cost = entry_p * shares + float(r_dict["entry_fee"])
             mv = cur_p * shares
+            total_open_mv += mv
+            s_meta = stocks_meta.get(sym) or {}
+            if int(s_meta.get("is_electronics", 0) or 0) == 1:
+                elec_mv += mv
             u_pnl = round(mv - cost, 2)
             u_pnl_pct = round(u_pnl / cost, 4) if cost > 0 else 0.0
             stop_p = float(r_dict["stop_loss_price"])
@@ -665,14 +752,19 @@ class PaperPortfolioEngine:
             eq_weight = round(mv / total_equity_val, 4) if total_equity_val > 0 else 0.0
 
             b_code = str(r_dict.get("bucket") or "momentum")
-            if b_code == "momentum" and str(r_dict.get("strategy_id", "")) in ("pullback_ma", "trust_buy_safe", "macd_kd_turn_long"):
+            sid = str(r_dict.get("strategy_id", ""))
+            if b_code == "momentum" and sid in ("pullback_ma", "trust_buy_safe", "macd_kd_turn_long", "ma60_reclaim"):
                 b_code = "dip"
+            elif b_code == "momentum" and sid == "oversold_dip_rebound":
+                b_code = "deep_dip"
             bucket_counts[b_code] = bucket_counts.get(b_code, 0) + 1
 
             open_positions.append(
                 {
-                    "symbol": str(r_dict["symbol"]),
+                    "symbol": sym,
                     "name": str(r_dict["name"]),
+                    "industry_name": str(s_meta.get("industry_name") or ""),
+                    "is_electronics": bool(int(s_meta.get("is_electronics", 0) or 0) == 1),
                     "direction": str(r_dict["direction"]),
                     "bucket": b_code,
                     "bucket_label": bucket_label_map.get(b_code, b_code),
@@ -690,6 +782,8 @@ class PaperPortfolioEngine:
                     "entry_reason": str(r_dict["entry_reason"]),
                 }
             )
+
+        electronics_pct = round(elec_mv / total_open_mv, 4) if total_open_mv > 0 else 0.0
 
         pending_orders = []
         for r in pending_rows:
@@ -754,6 +848,7 @@ class PaperPortfolioEngine:
                 "drawdown_pct": drawdown_pct,
                 "bucket_counts": bucket_counts,
                 "near_stop_count": near_stop_count,
+                "electronics_pct": electronics_pct,
                 "pending_count": len(pending_orders),
                 "execution_mode": self.execution_mode,
                 "realized_pnl": round(float(acct_row["realized_pnl"]), 2),
@@ -772,6 +867,7 @@ class PaperPortfolioEngine:
                 "drawdown_pct": 0.0,
                 "bucket_counts": bucket_counts,
                 "near_stop_count": 0,
+                "electronics_pct": 0.0,
                 "pending_count": len(pending_orders),
                 "execution_mode": self.execution_mode,
                 "realized_pnl": 0.0,

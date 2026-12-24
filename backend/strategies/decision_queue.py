@@ -1,4 +1,4 @@
-"""Dual-track Decision Queue (Momentum vs Dip buckets) with Market-Regime Quota Policy."""
+"""Multi-track Decision Queue (Momentum / Dip / Deep-Dip buckets) with Market-Regime Quota Policy."""
 
 from __future__ import annotations
 
@@ -10,9 +10,12 @@ STRATEGY_BUCKET_MAP: Dict[str, str] = {
     "momentum_breakout": "momentum",
     "bollinger_squeeze": "momentum",
     "ma_convergence_breakout": "momentum",
+    "sector_ignition": "momentum",
     "pullback_ma": "dip",
     "trust_buy_safe": "dip",
     "macd_kd_turn_long": "dip",
+    "ma60_reclaim": "dip",
+    "oversold_dip_rebound": "deep_dip",
     "breakdown_volume": "short",
     "bear_ma20_rejection": "short",
     "failed_breakout_short": "short",
@@ -22,6 +25,7 @@ STRATEGY_BUCKET_MAP: Dict[str, str] = {
 BUCKET_LABELS: Dict[str, str] = {
     "momentum": "動能",
     "dip": "低買",
+    "deep_dip": "急跌",
     "short": "空方",
 }
 
@@ -39,37 +43,46 @@ def evaluate_decision_queue(
     current_exposure_pct: float,
     cfg: Dict[str, Any],
 ) -> Tuple[List[StrategySignal], Dict[str, Any]]:
-    """Rank candidates by track (Momentum -> score, Dip -> liquidity/scale) and apply regime quotas.
-
-    Returns:
-      - actionable_signals: signals cleared to enter PaperPortfolioEngine
-      - queue_meta: summary dictionary attached to daily_report.json["decision_queue"]
+    """Rank candidates by track (Momentum -> score, Dip -> turnover scale, Deep-Dip -> oversold score)
+    and apply regime quotas including an independent deep-dip rebound quota.
     """
     pp = cfg.get("paper_portfolio", {})
     max_pos_pct = max(0.05, float(pp.get("max_position_pct", 0.10)))
     base_max_exp = float(pp.get("max_exposure_pct", 0.80))
     eff_exp_cap = min(base_max_exp, float(weather.allowed_exposure_pct))
 
-    # Regime policy quotas
+    # Regime policy quotas (aligned with Momentum / Dip / Independent Deep-Dip tracks)
     if weather.status == "BULL":
         max_slots = max(1, int(round(eff_exp_cap / max_pos_pct)))
         momentum_quota = max_slots
         dip_quota = max_slots
-        policy_label = f"多頭順風態：可持有 {max_slots} 檔，動能名額 {momentum_quota} / 低買名額 {dip_quota}"
+        deep_dip_quota = 3
+        policy_label = (
+            f"多頭順風態：可持有 {max_slots} 檔，"
+            f"動能名額 {momentum_quota} / 低買名額 {dip_quota} / 急跌獨立 {deep_dip_quota}"
+        )
     elif weather.status == "BEAR":
         max_slots = max(2, int(round(max(0.20, eff_exp_cap) / max_pos_pct)) + 2)
         momentum_quota = 0  # Lock out chasing momentum in bear regime
         dip_quota = 2
-        policy_label = f"空頭逆風態（TAIEX < 60MA）：可持有 {max_slots} 檔，動能名額 0 / 低買名額 {dip_quota}"
+        deep_dip_quota = 2
+        policy_label = (
+            f"空頭逆風態（TAIEX < 60MA）：可持有 {max_slots} 檔，"
+            f"動能名額 0 / 一般低買 {dip_quota} / 急跌獨立 {deep_dip_quota}"
+        )
     else:
         max_slots = max(4, int(round(eff_exp_cap / max_pos_pct)) + 1)
         momentum_quota = 2
         dip_quota = 4
-        policy_label = f"震盪整理態：可持有 {max_slots} 檔，動能名額 {momentum_quota} / 低買名額 {dip_quota}"
+        deep_dip_quota = 3
+        policy_label = (
+            f"震盪整理態：可持有 {max_slots} 檔，"
+            f"動能名額 {momentum_quota} / 一般低買 {dip_quota} / 急跌獨立 {deep_dip_quota}"
+        )
 
-    # Assign bucket & sort key display
     momentum_list: List[StrategySignal] = []
     dip_list: List[StrategySignal] = []
+    deep_dip_list: List[StrategySignal] = []
     short_list: List[StrategySignal] = []
 
     for sig in signals:
@@ -83,20 +96,24 @@ def evaluate_decision_queue(
             yi = sig.avg_turnover_5 / 1e8
             sig.sort_key_display = f"均額 {yi:.1f} 億" if yi >= 0.1 else f"分數 {sig.score:.2f}"
             dip_list.append(sig)
+        elif b == "deep_dip":
+            sig.sort_key_display = f"超賣 {sig.score:.2f}"
+            deep_dip_list.append(sig)
         else:
             sig.sort_key_display = f"{sig.score:.2f}"
             short_list.append(sig)
 
-    # Sort each track: Momentum by score DESC, Dip by turnover scale DESC
     momentum_list.sort(key=lambda s: s.score, reverse=True)
     dip_list.sort(key=lambda s: (s.avg_turnover_5, s.score), reverse=True)
+    deep_dip_list.sort(key=lambda s: s.score, reverse=True)
     short_list.sort(key=lambda s: s.score, reverse=True)
 
-    ordered = momentum_list + dip_list + short_list
+    ordered = momentum_list + dip_list + deep_dip_list + short_list
 
     used_slots = len(held_symbols)
     used_mom = 0
     used_dip = 0
+    used_deep_dip = 0
     est_exposure = current_exposure_pct
 
     actionable: List[StrategySignal] = []
@@ -122,6 +139,8 @@ def evaluate_decision_queue(
             tags.append(f"動能名額已滿（{momentum_quota}，盤勢政策）")
         elif sig.bucket == "dip" and used_dip >= dip_quota:
             tags.append(f"低買名額已滿（{dip_quota}，盤勢政策）")
+        elif sig.bucket == "deep_dip" and used_deep_dip >= deep_dip_quota:
+            tags.append(f"急跌名額已滿（{deep_dip_quota}，盤勢政策）")
 
         chip_status = str(sig.chip_analysis.get("status", ""))
         if chip_status == "DANGER":
@@ -136,23 +155,25 @@ def evaluate_decision_queue(
             est_exposure += max_pos_pct
             if sig.bucket == "momentum":
                 used_mom += 1
+            elif sig.bucket == "deep_dip":
+                used_deep_dip += 1
             else:
                 used_dip += 1
         else:
             sig.decision_status = "BLOCKED"
             sig.decision_tags = tags
 
-    # Reorder signals in-place so UI renders in exact queue order
     signals[:] = ordered
 
     queue_meta = {
         "candidate_count": len(ordered),
-        "long_candidate_count": len(momentum_list) + len(dip_list),
+        "long_candidate_count": len(momentum_list) + len(dip_list) + len(deep_dip_list),
         "actionable_count": len(actionable),
         "max_slots": max_slots,
         "held_count": len(held_symbols),
         "momentum_quota": momentum_quota,
         "dip_quota": dip_quota,
+        "deep_dip_quota": deep_dip_quota,
         "policy_note": policy_label,
         "channel_counts": channel_adopted,
     }

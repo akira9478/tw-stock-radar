@@ -592,9 +592,14 @@
     const compParts = [];
     if (bCounts.momentum) compParts.push("動能 " + bCounts.momentum);
     if (bCounts.dip) compParts.push("低買 " + bCounts.dip);
+    if (bCounts.deep_dip) compParts.push("急跌 " + bCounts.deep_dip);
     const compText = compParts.length
       ? compParts.join(" · ")
       : (pendingList.length ? ("空手 · " + pendingList.length + " 筆待成交") : "空手");
+    const elecPct = s.electronics_pct != null ? Number(s.electronics_pct) * 100 : null;
+    const compSubText = (openList.length > 0 && elecPct !== null && elecPct > 0)
+      ? ("電子 " + elecPct.toFixed(0) + "% · 勝率 " + (Number(s.win_rate || 0) * 100).toFixed(0) + "%")
+      : ("勝率 " + (Number(s.win_rate || 0) * 100).toFixed(0) + "%");
 
     const nearStopCnt = s.near_stop_count != null ? Number(s.near_stop_count) : openList.filter(function (p) {
       const d = p.dist_to_stop_pct != null ? Number(p.dist_to_stop_pct) : (p.stop_loss_price > 0 ? (p.current_price - p.stop_loss_price) / p.stop_loss_price : 1);
@@ -611,7 +616,7 @@
       '<div class="kpi-cell"><div class="kpi-label">市值</div><div class="kpi-val num">' + formatWan(mvVal) + '</div><div class="kpi-sub">' + escapeHtml(mvSubTxt) + '</div></div>' +
       '<div class="kpi-cell"><div class="kpi-label">回撤</div><div class="kpi-val num ' + (ddPct < -0.05 ? 'text-down' : '') + '">' + (ddPct * 100).toFixed(1) + '%</div><div class="kpi-sub">相對高點淨值</div></div>' +
       '<div class="kpi-cell"><div class="kpi-label">槓桿</div><div class="kpi-val num">' + leverage.toFixed(2) + 'x</div><div class="kpi-sub">市值 ÷ 權益</div></div>' +
-      '<div class="kpi-cell"><div class="kpi-label">組成</div><div class="kpi-val" style="font-size:1.02rem;">' + escapeHtml(compText) + '</div><div class="kpi-sub">勝率 ' + (Number(s.win_rate || 0) * 100).toFixed(0) + '%</div></div>' +
+      '<div class="kpi-cell"><div class="kpi-label">組成</div><div class="kpi-val" style="font-size:1.02rem;">' + escapeHtml(compText) + '</div><div class="kpi-sub">' + escapeHtml(compSubText) + '</div></div>' +
       '<div class="kpi-cell"><div class="kpi-label">距防守 ≤3%</div><div class="kpi-val num" style="color:' + (nearStopCnt > 0 ? 'var(--tw-up)' : 'var(--ok)') + ';">' + nearStopCnt + ' 檔</div><div class="kpi-sub">停損預警</div></div>';
 
     const expPct = Math.min(100, Math.max(0, mvPct * 100));
@@ -938,13 +943,16 @@
           '</div>';
 
       const bLabel = pick.bucket_label || (pick.direction === "SHORT" ? "空方" : "動能");
-      const bCls = bLabel === "低買" ? "tag-accent" : (bLabel === "空方" ? "tag-short" : "tag-long");
+      const bCls = (bLabel === "低買" || bLabel === "急跌") ? "tag-accent" : (bLabel === "空方" ? "tag-short" : "tag-long");
       const stratCatFallback = {
         momentum_breakout: "價量突破",
         bollinger_squeeze: "波動突破",
         ma_convergence_breakout: "均線糾結",
+        sector_ignition: "產業點火",
         pullback_ma: "均線趨勢",
+        ma60_reclaim: "季線收復",
         macd_kd_turn_long: "指標共振",
+        oversold_dip_rebound: "急跌反彈",
         trust_buy_safe: "法人籌碼",
         breakdown_volume: "破線轉弱",
         bear_ma20_rejection: "均線反壓",
@@ -1012,6 +1020,10 @@
         return '<span class="tag ' + cls + '">' + escapeHtml(w) + '</span>';
       }).join(" ");
 
+      const themeHtml = Array.isArray(pick.theme_names) && pick.theme_names.length
+        ? pick.theme_names.slice(0, 2).map(function (tn) { return '<span class="tag tag-cat">' + escapeHtml(tn) + '</span>'; }).join(" ")
+        : '';
+
       return (
         '<div class="pick-row ' + (isExpanded ? "expanded" : "") + '" data-row-key="' + escapeHtml(rowKey) + '" data-pick-idx="' + idx + '">' +
           '<div class="pick-summary" role="button" tabindex="0" aria-expanded="' + isExpanded + '">' +
@@ -1019,6 +1031,8 @@
             '<div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">' +
               '<span class="tag ' + bCls + '">' + escapeHtml(bLabel) + '</span>' +
               '<strong style="font-size:0.95rem;">' + escapeHtml(pick.symbol) + ' ' + escapeHtml(pick.name) + '</strong>' +
+              (pick.industry_name ? '<span style="font-size:0.72rem;color:var(--text-muted);">' + escapeHtml(pick.industry_name) + '</span>' : '') +
+              themeHtml +
               poeBadgeHtml +
             '</div>' +
             '<div class="pick-col-strat" style="display:flex;align-items:center;gap:0.32rem;flex-wrap:wrap;">' +
@@ -1344,6 +1358,75 @@
     return lines.join("\n");
   }
 
+  function extractCustomThemesText(yamlText) {
+    const lines = String(yamlText || "").split(/\r?\n/);
+    const out = [];
+    let inThemes = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!inThemes) {
+        if (/^custom_themes\s*:/.test(line.trim())) inThemes = true;
+        continue;
+      }
+      if (!line.trim() || line.trim().startsWith("#")) continue;
+      if (!/^\s+/.test(line)) break;
+      const m = line.match(/^\s+([^:#]+?)\s*:\s*(.*)$/);
+      if (!m) continue;
+      const name = m[1].trim().replace(/^["']|["']$/g, "");
+      const rawVal = stripInlineComment(m[2]).replace(/^\[|\]$/g, "");
+      const syms = rawVal.split(/[,，、]/).map(function (s) {
+        return s.trim().replace(/^["']|["']$/g, "");
+      }).filter(Boolean);
+      if (name && syms.length) out.push(name + ": " + syms.join(", "));
+    }
+    return out.join("\n");
+  }
+
+  function patchCustomThemesBlock(yamlText, themesText) {
+    const entries = String(themesText || "").split(/\r?\n/).map(function (ln) {
+      const idx = ln.indexOf(":");
+      const idxZh = ln.indexOf("：");
+      const sep = idx >= 0 ? idx : idxZh;
+      if (sep <= 0) return null;
+      const name = ln.slice(0, sep).trim().replace(/["':]/g, "");
+      const syms = ln.slice(sep + 1).split(/[,，、\s]+/).map(function (s) {
+        return s.trim().replace(/^["']|["']$/g, "");
+      }).filter(Boolean);
+      if (!name || !syms.length) return null;
+      return "  " + name + ": [" + syms.map(function (s) { return JSON.stringify(s); }).join(", ") + "]";
+    }).filter(Boolean);
+
+    const lines = String(yamlText || "").split(/\r?\n/);
+    let startIdx = -1;
+    let endIdx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (startIdx < 0) {
+        if (/^custom_themes\s*:/.test(lines[i])) {
+          startIdx = i;
+          endIdx = i + 1;
+        }
+      } else {
+        if (lines[i].trim() === "" || /^\s+/.test(lines[i])) {
+          if (/^\s+/.test(lines[i])) endIdx = i + 1;
+        } else {
+          break;
+        }
+      }
+    }
+
+    const newBlock = entries.length
+      ? ["custom_themes:"].concat(entries)
+      : ["custom_themes: {}"];
+
+    if (startIdx >= 0) {
+      lines.splice(startIdx, endIdx - startIdx, ...newBlock);
+    } else if (entries.length) {
+      lines.push("", "# 自訂細族群／題材概念表");
+      lines.push(...newBlock);
+    }
+    return lines.join("\n");
+  }
+
   function populateFormFromYaml(yamlText) {
     const m = parseYamlToPathMap(yamlText);
     const setVal = function (id, val) { const el = document.getElementById(id); if (el && val !== undefined) el.value = String(val); };
@@ -1370,10 +1453,14 @@
     setChk("cfg-st-bb", m["strategies.bollinger_squeeze.enabled"] !== false);
     setChk("cfg-st-convergence", m["strategies.ma_convergence_breakout.enabled"] !== false);
     setChk("cfg-st-macdkd", m["strategies.macd_kd_turn_long.enabled"] !== false);
+    setChk("cfg-st-ma60", m["strategies.ma60_reclaim.enabled"] !== false);
+    setChk("cfg-st-dip", m["strategies.oversold_dip_rebound.enabled"] !== false);
+    setChk("cfg-st-sector", m["strategies.sector_ignition.enabled"] !== false);
     setChk("cfg-st-breakdown", m["strategies.breakdown_volume.enabled"] !== false);
     setChk("cfg-st-bearma", m["strategies.bear_ma20_rejection.enabled"] !== false);
     setChk("cfg-st-failedbo", m["strategies.failed_breakout_short.enabled"] !== false);
     setChk("cfg-st-limitup", m["strategies.next_day_limit_up_watch.enabled"] === true);
+    setVal("cfg-custom-themes", extractCustomThemesText(yamlText));
 
     setChk("cfg-r2-enabled", Boolean(m["exporters.cloudflare_r2.enabled"]));
     setVal("cfg-r2-account", m["exporters.cloudflare_r2.account_id"] || "");
@@ -1401,7 +1488,7 @@
     const notifyOn = chk("cfg-notify-enabled");
     const historyYears = Math.max(1, Math.min(10, Number(val("cfg-history-years") || 2)));
 
-    return patchYamlText(baseYaml, {
+    const patched = patchYamlText(baseYaml, {
       "data_sources.history_years": { value: historyYears, type: "number" },
       "data_sources.finmind.api_token": { value: val("cfg-finmind-token").trim(), type: "string" },
       "data_sources.branch_collector.provider": { value: val("cfg-branch-provider"), type: "string" },
@@ -1420,6 +1507,9 @@
       "strategies.bollinger_squeeze.enabled": { value: chk("cfg-st-bb"), type: "bool" },
       "strategies.ma_convergence_breakout.enabled": { value: chk("cfg-st-convergence"), type: "bool" },
       "strategies.macd_kd_turn_long.enabled": { value: chk("cfg-st-macdkd"), type: "bool" },
+      "strategies.ma60_reclaim.enabled": { value: chk("cfg-st-ma60"), type: "bool" },
+      "strategies.oversold_dip_rebound.enabled": { value: chk("cfg-st-dip"), type: "bool" },
+      "strategies.sector_ignition.enabled": { value: chk("cfg-st-sector"), type: "bool" },
       "strategies.breakdown_volume.enabled": { value: chk("cfg-st-breakdown"), type: "bool" },
       "strategies.bear_ma20_rejection.enabled": { value: chk("cfg-st-bearma"), type: "bool" },
       "strategies.failed_breakout_short.enabled": { value: chk("cfg-st-failedbo"), type: "bool" },
@@ -1439,6 +1529,7 @@
       "plugins.notifier.discord.enabled": { value: notifyOn && Boolean(dcUrl), type: "bool" },
       "plugins.notifier.discord.webhook_url": { value: dcUrl, type: "string" }
     });
+    return patchCustomThemesBlock(patched, val("cfg-custom-themes"));
   }
 
   function syncCustomEndpointVisibility() {

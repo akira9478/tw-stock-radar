@@ -16,10 +16,13 @@ from .base import (
 )
 from .long_strategies import (
     BollingerSqueezeStrategy,
+    MA60ReclaimStrategy,
     MAConvergenceBreakoutStrategy,
     MacdKdTurnLongStrategy,
     MomentumBreakoutStrategy,
+    OversoldDipReboundStrategy,
     PullbackMAStrategy,
+    SectorIgnitionStrategy,
     TrustBuySafeStrategy,
 )
 from .short_strategies import (
@@ -38,6 +41,9 @@ STRATEGY_CLASSES: Dict[str, Type[BaseStrategy]] = {
     "bollinger_squeeze": BollingerSqueezeStrategy,
     "ma_convergence_breakout": MAConvergenceBreakoutStrategy,
     "macd_kd_turn_long": MacdKdTurnLongStrategy,
+    "ma60_reclaim": MA60ReclaimStrategy,
+    "oversold_dip_rebound": OversoldDipReboundStrategy,
+    "sector_ignition": SectorIgnitionStrategy,
     "breakdown_volume": BreakdownVolumeStrategy,
     "bear_ma20_rejection": BearMA20RejectionStrategy,
     "failed_breakout_short": FailedBreakoutShortStrategy,
@@ -105,6 +111,73 @@ class StrategyRunner:
         if progress_cb:
             progress_cb("strategy_scan", 10, f"開始對 {total_scanned} 檔標的執行全局濾網與多空策略初選...")
 
+        # Precompute official industry AND user custom_themes breadth stats on trade_date
+        sector_breadth_map: Dict[str, Dict[str, Any]] = {}
+        theme_breadth_map: Dict[str, Dict[str, Any]] = {}
+        symbol_to_themes: Dict[str, List[str]] = {}
+        day_chg_map: Dict[str, float] = {}
+        try:
+            with db.connect() as conn:
+                s_rows = conn.execute(
+                    """
+                    SELECT p.symbol, COALESCE(s.industry_name, '') AS industry_name, p.change_pct
+                    FROM daily_prices p
+                    LEFT JOIN stocks s ON p.symbol = s.symbol
+                    WHERE p.trade_date = ?
+                    """,
+                    (trade_date,),
+                ).fetchall()
+            bucket_chgs: Dict[str, List[float]] = {}
+            for r in s_rows:
+                sym_k = str(r["symbol"]).strip()
+                chg_v = float(r["change_pct"] or 0.0)
+                day_chg_map[sym_k] = chg_v
+                ind = str(r["industry_name"]).strip()
+                if ind:
+                    bucket_chgs.setdefault(ind, []).append(chg_v)
+            for ind, chgs in bucket_chgs.items():
+                cnt = len(chgs)
+                if cnt > 0:
+                    avg_c = sum(chgs) / cnt
+                    strong_r = sum(1 for c in chgs if c >= 2.0) / cnt
+                    sector_breadth_map[ind] = {
+                        "industry_name": ind,
+                        "is_custom": False,
+                        "count": cnt,
+                        "avg_change_pct": round(avg_c, 2),
+                        "strong_ratio": round(strong_r, 3),
+                    }
+
+            # User-defined custom_themes from config.yaml (accepts list or comma-separated string)
+            raw_themes = self.cfg.get("custom_themes") or {}
+            if isinstance(raw_themes, dict):
+                for t_name, members in raw_themes.items():
+                    t_label = str(t_name).strip()
+                    if not t_label:
+                        continue
+                    if isinstance(members, str):
+                        sym_list = [x.strip() for x in members.replace("、", ",").split(",") if x.strip()]
+                    elif isinstance(members, (list, tuple, set)):
+                        sym_list = [str(x).strip() for x in members if str(x).strip()]
+                    else:
+                        sym_list = []
+                    chgs = []
+                    for s_code in sym_list:
+                        symbol_to_themes.setdefault(s_code, []).append(t_label)
+                        if s_code in day_chg_map:
+                            chgs.append(day_chg_map[s_code])
+                    if chgs:
+                        cnt = len(chgs)
+                        theme_breadth_map[t_label] = {
+                            "industry_name": t_label,
+                            "is_custom": True,
+                            "count": cnt,
+                            "avg_change_pct": round(sum(chgs) / cnt, 2),
+                            "strong_ratio": round(sum(1 for c in chgs if c >= 2.0) / cnt, 3),
+                        }
+        except Exception as exc:
+            logger.debug("Sector/theme breadth precompute skipped: %s", exc)
+
         for symbol, meta in stocks.items():
             df = db.get_symbol_history_df(symbol, end_date=trade_date, limit=120)
             if df.empty or str(df.iloc[-1]["trade_date"]) != trade_date:
@@ -126,9 +199,21 @@ class StrategyRunner:
 
             tech_snap: Optional[Dict[str, Any]] = None
             kline_cache: Optional[List[List[Any]]] = None
+            ind_name = str(meta.get("industry_name") or "").strip()
+            sym_themes = symbol_to_themes.get(symbol, [])
+            sym_theme_groups = [theme_breadth_map[t] for t in sym_themes if t in theme_breadth_map]
 
             for strategy in self.strategies:
-                signal = strategy.evaluate(symbol, str(meta["name"]), enriched)
+                if isinstance(strategy, SectorIgnitionStrategy):
+                    signal = strategy.evaluate_with_sector(
+                        symbol,
+                        str(meta["name"]),
+                        enriched,
+                        sector_breadth_map.get(ind_name),
+                        extra_groups=sym_theme_groups,
+                    )
+                else:
+                    signal = strategy.evaluate(symbol, str(meta["name"]), enriched)
                 if signal is not None:
                     if tech_snap is None:
                         tech_snap = build_technical_snapshot(enriched)
@@ -146,6 +231,8 @@ class StrategyRunner:
                             for _, r in tail_df.iterrows()
                         ]
                     signal.market = str(meta.get("market", "TWSE"))
+                    signal.industry_name = ind_name
+                    signal.theme_names = list(sym_themes)
                     signal.avg_turnover_5 = float(latest.get("avg_turnover_5", 0.0) or 0.0)
                     signal.technical_snapshot = dict(tech_snap)
                     signal.kline = kline_cache

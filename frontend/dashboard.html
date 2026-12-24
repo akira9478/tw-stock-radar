@@ -217,13 +217,16 @@
                 </div>
 
                 <div class="cfg-section">
-                  <div class="cfg-section-title"><span>策略開關（純價量＋籌碼）</span></div>
+                  <div class="cfg-section-title"><span>策略開關（純價量＋產業＋籌碼）</span></div>
                   <div class="cfg-grid-2">
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-momentum" checked /><span>純動能爆量突破（多 · 價量突破）</span></label>
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-bb" checked /><span>布林通道壓縮突破（多 · 波動突破）</span></label>
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-convergence" checked /><span>均線糾結帶量起漲（多 · 均線糾結）</span></label>
+                    <label class="cfg-check"><input type="checkbox" id="cfg-st-sector" checked /><span>產業族群點火（多 · 產業點火）</span></label>
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-pullback" checked /><span>均線多頭量縮回測（多 · 均線趨勢）</span></label>
+                    <label class="cfg-check"><input type="checkbox" id="cfg-st-ma60" checked /><span>季線收復轉強（多 · 季線收復）</span></label>
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-macdkd" checked /><span>MACD＋KD 同步轉強（多 · 指標共振）</span></label>
+                    <label class="cfg-check"><input type="checkbox" id="cfg-st-dip" checked /><span>急跌乖離止跌（多 · 急跌獨立）</span></label>
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-trust" checked /><span>投信連買避雷針（多 · 法人籌碼）</span></label>
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-breakdown" checked /><span>帶量跌破月季線（空 · 破線轉弱）</span></label>
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-bearma" checked /><span>空頭反彈月線遇壓（空 · 均線反壓）</span></label>
@@ -231,6 +234,16 @@
                     <label class="cfg-check"><input type="checkbox" id="cfg-st-limitup" /><span>隔日沖鎖漲停監控（空 · 需分點）</span></label>
                   </div>
                 </div>
+
+                <details class="cfg-section cfg-details">
+                  <summary>自訂細族群／題材表（選填，納入「產業族群點火」判斷）</summary>
+                  <div style="margin-top:0.5rem;">
+                    <div class="cfg-field">
+                      <label for="cfg-custom-themes">每行一組，格式：<code>題材名稱: 代號1, 代號2, 代號3</code>（至少 3 檔成組）</label>
+                      <textarea id="cfg-custom-themes" class="code-editor" style="min-height:92px;font-size:0.78rem;" placeholder="CoWoS封裝: 2330, 3711, 3131, 3583, 6187&#10;矽光子CPO: 3450, 3363, 3081, 4979, 6442"></textarea>
+                    </div>
+                  </div>
+                </details>
 
                 <details class="cfg-section cfg-details">
                   <summary>進階：自訂本機 Python 與腳本路徑（選填）</summary>

@@ -164,10 +164,54 @@ def build_water_level_panel(
     indicators: List[Dict[str, Any]] = []
 
     # ------------------------------------------------------------------
-    # Layer A: Taiwan Market Breadth (from local SQLite daily_prices)
+    # Layer A: Taiwan Market-Wide Flows & Breadth (SQLite)
     # ------------------------------------------------------------------
     try:
+        flows_df = db.get_market_daily_flows_df(end_date=trade_date)
+        if not flows_df.empty and len(flows_df) >= 20:
+            fdf = flows_df.set_index("trade_date").sort_index()
+            f_net = fdf["foreign_net_twd"].astype(float)
+            f_turn = fdf["market_turnover_twd"].astype(float).replace(0, np.nan)
+            f_margin = fdf["margin_balance_twd"].astype(float).replace(0, np.nan)
+
+            roll_f = f_net.rolling(20, min_periods=20).sum()
+            roll_t = f_turn.rolling(20, min_periods=20).sum()
+            f_ratio = (roll_f / roll_t).dropna()
+            if not f_ratio.empty:
+                it = _evaluate_indicator(
+                    "A", "foreign_20d_vs_turnover", "外資 20 日累計 ÷ 20 日成交金額", f_ratio, "pct1", "low", dd_flags, baseline_rate
+                )
+                if it:
+                    indicators.append(it)
+
+            if f_margin.notna().sum() >= 21:
+                m_chg20 = f_margin.pct_change(20).dropna()
+                if not m_chg20.empty:
+                    it = _evaluate_indicator(
+                        "A", "margin_20d_chg", "融資餘額 20 日變化", m_chg20, "pct1", "high", dd_flags, baseline_rate
+                    )
+                    if it:
+                        indicators.append(it)
+
+            if f_margin.notna().sum() >= 61 and taiex_df is not None and not taiex_df.empty:
+                tdf2 = taiex_df.sort_values("trade_date").copy()
+                tdf2 = tdf2[tdf2["trade_date"] <= trade_date]
+                t_ser = pd.Series(tdf2["close"].astype(float).values, index=tdf2["trade_date"].astype(str).values)
+                m_chg60 = f_margin.pct_change(60)
+                idx_chg60 = t_ser.pct_change(60).reindex(m_chg60.index)
+                m_vs_idx = (m_chg60 - idx_chg60).dropna()
+                if not m_vs_idx.empty:
+                    it = _evaluate_indicator(
+                        "A", "margin_vs_taiex_60d", "融資增速 − 指數漲速（60 日）", m_vs_idx, "pp1", "high", dd_flags, baseline_rate
+                    )
+                    if it:
+                        indicators.append(it)
+    except Exception:
+        pass
+
+    try:
         prices_df = db.get_all_prices_for_backtest()
+        all_stocks_meta = db.get_all_stocks()
         if not prices_df.empty:
             prices_df = prices_df[prices_df["trade_date"] <= trade_date]
             piv_close = prices_df.pivot(index="trade_date", columns="symbol", values="close").sort_index()
@@ -181,6 +225,27 @@ def build_water_level_panel(
                 )
                 if item:
                     indicators.append(item)
+
+                ret20_all = piv_close.pct_change(20)
+
+                # Electronics vs Non-Electronics 20-day median return spread
+                elec_syms = [
+                    s for s in piv_close.columns
+                    if int((all_stocks_meta.get(s) or {}).get("is_electronics", 0) or 0) == 1
+                ]
+                non_elec_syms = [
+                    s for s in piv_close.columns
+                    if int((all_stocks_meta.get(s) or {}).get("is_electronics", 0) or 0) == 0
+                    and bool((all_stocks_meta.get(s) or {}).get("industry_name"))
+                ]
+                if len(elec_syms) >= 3 and len(non_elec_syms) >= 3:
+                    elec_spread = (ret20_all[elec_syms].median(axis=1) - ret20_all[non_elec_syms].median(axis=1)).dropna()
+                    if not elec_spread.empty:
+                        item = _evaluate_indicator(
+                            "A", "elec_vs_nonelec_20d", "電子 − 非電子 20 日報酬中位差", elec_spread, "pp1", "high", dd_flags, baseline_rate
+                        )
+                        if item:
+                            indicators.append(item)
 
                 # Top liquid "mainstream" leaders (top 25% by 20d avg turnover, capped at 80 stocks)
                 avg_turn20 = piv_turn.rolling(20, min_periods=5).mean()
@@ -199,7 +264,6 @@ def build_water_level_panel(
                 if item:
                     indicators.append(item)
 
-                ret20_all = piv_close.pct_change(20)
                 med_leaders = ret20_all[leader_syms].median(axis=1)
                 med_all = ret20_all.median(axis=1)
                 leader_spread = med_leaders - med_all
