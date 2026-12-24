@@ -98,10 +98,15 @@
       "",
       "【籌碼】",
       "- 燈號：" + (chip.status || "N/A"),
-      "- 當沖比：" + (Number(chip.day_trade_ratio || 0) * 100).toFixed(1) + "%",
-      "- 隔日沖佔比：" + (chip.next_day_trader_ratio != null
+      "- 三大法人：" + (chip.institutional_net_lots != null ? ((chip.institutional_net_lots >= 0 ? "+" : "") + chip.institutional_net_lots + " 張") : "未取得"),
+      "- 當沖比：" + (chip.day_trade_ratio != null ? (Number(chip.day_trade_ratio) * 100).toFixed(1) + "%" : "未取得"),
+      "- 集保大戶 400張+（TDCC 週資料）：" + (chip.tdcc_400_plus_pct != null
+        ? (Number(chip.tdcc_400_plus_pct).toFixed(1) + "%" +
+          (chip.tdcc_400_delta_pct != null ? "（週變動 " + (chip.tdcc_400_delta_pct >= 0 ? "+" : "") + Number(chip.tdcc_400_delta_pct).toFixed(2) + "%）" : "（首週建檔）"))
+        : "未取得"),
+      "- 券商分點隔日沖：" + (chip.next_day_trader_ratio != null
         ? (Number(chip.next_day_trader_ratio) * 100).toFixed(1) + "%"
-        : "未設定分點來源"),
+        : "未接入分點來源"),
       "- 說明：" + (chip.note || "無"),
       "",
       "【參考位階】",
@@ -853,11 +858,13 @@
       const hasBranchRatio = chip.next_day_trader_ratio !== null && chip.next_day_trader_ratio !== undefined;
       const hasDtRatio = chip.day_trade_ratio !== null && chip.day_trade_ratio !== undefined && Number(chip.day_trade_ratio) > 0;
       const hasInst = chip.institutional_net_lots !== null && chip.institutional_net_lots !== undefined;
+      const hasTdcc = chip.tdcc_400_plus_pct !== null && chip.tdcc_400_plus_pct !== undefined;
 
       const ndRatio = hasBranchRatio ? Number(chip.next_day_trader_ratio) * 100 : null;
       const dtRatio = hasDtRatio ? Number(chip.day_trade_ratio) * 100 : null;
 
-      // Build separated 3-slot chip panel: (1) 三大法人, (2) 當沖佔比, (3) 券商分點隔日沖
+      // Build strictly separated 4-slot chip panel:
+      // (1) 三大法人, (2) 當沖佔比, (3) 集保大戶 400張+ (TDCC 免費週資料), (4) 券商分點隔日沖
       const instValHtml = hasInst
         ? '<div class="v num ' + pnlClass(chip.institutional_net_lots) + '">' + (Number(chip.institutional_net_lots) >= 0 ? "+" : "") + Number(chip.institutional_net_lots).toLocaleString() + ' 張</div>' +
           (chip.foreign_net_lots != null || chip.trust_net_lots != null
@@ -868,6 +875,23 @@
       const dtValHtml = hasDtRatio
         ? '<div class="v num" style="color:' + (dtRatio >= 50 ? 'var(--danger)' : (dtRatio >= 35 ? 'var(--warn)' : 'var(--text)')) + ';">' + dtRatio.toFixed(1) + '%</div><div class="sub">交易所當沖比</div>'
         : '<div class="v" style="color:var(--text-muted);">未取得</div><div class="sub">無今日當沖資料</div>';
+
+      let tdccValHtml = '<div class="v" style="color:var(--text-muted);">未取得</div><div class="sub">尚無集保週資料</div>';
+      if (hasTdcc) {
+        const p400 = Number(chip.tdcc_400_plus_pct);
+        const p1000 = chip.tdcc_1000_plus_pct != null ? Number(chip.tdcc_1000_plus_pct) : null;
+        const d400 = chip.tdcc_400_delta_pct != null ? Number(chip.tdcc_400_delta_pct) : null;
+        const deltaBadge = d400 !== null
+          ? ' <span class="num ' + pnlClass(d400) + '" style="font-size:0.75rem;">(' + (d400 >= 0 ? "+" : "") + d400.toFixed(2) + '%)</span>'
+          : '';
+        const subParts = [];
+        if (p1000 !== null) subParts.push("千張 " + p1000.toFixed(1) + "%");
+        if (d400 === null) subParts.push("首週建檔");
+        else if (chip.tdcc_date) subParts.push("週報 " + String(chip.tdcc_date).slice(5));
+        tdccValHtml =
+          '<div class="v num">' + p400.toFixed(1) + '%' + deltaBadge + '</div>' +
+          '<div class="sub">' + escapeHtml(subParts.join(" · ") || "TDCC 週資料") + '</div>';
+      }
 
       const branchValHtml = hasBranchRatio
         ? '<div class="v num" style="color:' + (ndRatio >= 15 ? 'var(--danger)' : (ndRatio >= 9 ? 'var(--warn)' : 'var(--ok)')) + ';">' + ndRatio.toFixed(1) + '%</div>' +
@@ -1035,6 +1059,7 @@
                 '<div class="chip-split-grid">' +
                   '<div class="chip-item ' + (hasInst ? "" : "unconnected") + '"><div class="k">三大法人</div>' + instValHtml + '</div>' +
                   '<div class="chip-item ' + (hasDtRatio ? "" : "unconnected") + '"><div class="k">當沖佔比</div>' + dtValHtml + '</div>' +
+                  '<div class="chip-item ' + (hasTdcc ? "" : "unconnected") + '"><div class="k">集保大戶 400張+</div>' + tdccValHtml + '</div>' +
                   '<div class="chip-item ' + (hasBranchRatio ? "" : "unconnected") + '"><div class="k">券商分點隔日沖</div>' + branchValHtml + '</div>' +
                 '</div>' +
                 branchBarHtml +

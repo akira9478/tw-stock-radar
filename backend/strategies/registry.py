@@ -207,6 +207,7 @@ class StrategyRunner:
             if signal.symbol in chip_cache:
                 chip = chip_cache[signal.symbol]
             else:
+                tdcc_info = db.get_tdcc_summary(signal.symbol, as_of_date=trade_date)
                 chip = self.branch_collector.analyze_chips(
                     symbol=signal.symbol,
                     trade_date=trade_date,
@@ -218,6 +219,7 @@ class StrategyRunner:
                     trust_net=ctx["trust_net"],
                     dealer_net=ctx["dealer_net"],
                     short_margin_ratio=ctx["short_margin_ratio"],
+                    tdcc_info=tdcc_info,
                 )
                 chip_cache[signal.symbol] = chip
             signal.chip_analysis = chip.to_dict()

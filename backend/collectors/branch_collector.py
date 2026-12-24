@@ -80,7 +80,7 @@ class BranchRecord:
 
 @dataclass
 class ChipAnalysisResult:
-    """Computed chip structure metrics separated cleanly into Institutional / Day-Trade / Broker Branch."""
+    """Computed chip structure metrics separated cleanly into Institutional / Day-Trade / TDCC / Broker Branch."""
 
     day_trade_ratio: Optional[float]  # None when exchange day-trade volume unavailable
     next_day_trader_ratio: Optional[float]  # None when broker branch source is not connected
@@ -93,6 +93,12 @@ class ChipAnalysisResult:
     foreign_net_lots: Optional[int] = None
     trust_net_lots: Optional[int] = None
     dealer_net_lots: Optional[int] = None
+    # Separate free weekly TDCC big-shareholder concentration (never mixed with broker branches)
+    tdcc_date: Optional[str] = None
+    tdcc_400_plus_pct: Optional[float] = None
+    tdcc_1000_plus_pct: Optional[float] = None
+    tdcc_400_delta_pct: Optional[float] = None
+    tdcc_1000_delta_pct: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
@@ -121,6 +127,24 @@ class ChipAnalysisResult:
             payload["trust_net_lots"] = self.trust_net_lots
         if self.dealer_net_lots is not None:
             payload["dealer_net_lots"] = self.dealer_net_lots
+        if self.tdcc_400_plus_pct is not None:
+            payload["tdcc_date"] = self.tdcc_date
+            payload["tdcc_400_plus_pct"] = round(self.tdcc_400_plus_pct, 2)
+            payload["tdcc_1000_plus_pct"] = (
+                round(self.tdcc_1000_plus_pct, 2)
+                if self.tdcc_1000_plus_pct is not None
+                else None
+            )
+            payload["tdcc_400_delta_pct"] = (
+                round(self.tdcc_400_delta_pct, 2)
+                if self.tdcc_400_delta_pct is not None
+                else None
+            )
+            payload["tdcc_1000_delta_pct"] = (
+                round(self.tdcc_1000_delta_pct, 2)
+                if self.tdcc_1000_delta_pct is not None
+                else None
+            )
         return payload
 
 
@@ -152,8 +176,9 @@ class BaseBranchCollector(abc.ABC):
         trust_net: int = 0,
         dealer_net: int = 0,
         short_margin_ratio: float = 0.0,
+        tdcc_info: Optional[Dict[str, Any]] = None,
     ) -> ChipAnalysisResult:
-        """Compute day-trade separation, next-day trader ratio (if real branch records exist), and health tag."""
+        """Compute day-trade separation, TDCC big-holder check, next-day trader ratio (if branch exists), and health tag."""
         records = self.fetch_branch_trades(
             symbol=symbol,
             trade_date=trade_date,
@@ -164,7 +189,7 @@ class BaseBranchCollector(abc.ABC):
 
         safe_vol = max(1, int(total_volume))
         if not records:
-            # No broker branch data returned -> evaluate strictly from real exchange data (no fabrication)
+            # No broker branch data returned -> evaluate strictly from real exchange + TDCC data (no fabrication)
             return _analyze_from_real_exchange_only(
                 total_volume=safe_vol,
                 day_trade_volume=day_trade_volume,
@@ -173,6 +198,7 @@ class BaseBranchCollector(abc.ABC):
                 dealer_net=dealer_net,
                 short_margin_ratio=short_margin_ratio,
                 fallback_note="",
+                tdcc_info=tdcc_info,
             )
 
         branch_intraday = sum(r.intraday_matched_shares for r in records)
@@ -211,7 +237,7 @@ class BaseBranchCollector(abc.ABC):
             status = "HEALTHY"
             note = f"{source_prefix}隔日沖分點佔比偏低（{next_day_ratio * 100:.1f}%），波段與法人籌碼結構穩定"
 
-        return ChipAnalysisResult(
+        res = ChipAnalysisResult(
             day_trade_ratio=round(day_trade_ratio, 4),
             next_day_trader_ratio=round(next_day_ratio, 4),
             status=status,
@@ -224,6 +250,64 @@ class BaseBranchCollector(abc.ABC):
             trust_net_lots=trust_lots,
             dealer_net_lots=dealer_lots,
         )
+        return _apply_tdcc_overlay(res, tdcc_info)
+
+
+def _apply_tdcc_overlay(
+    res: ChipAnalysisResult,
+    tdcc_info: Optional[Dict[str, Any]],
+) -> ChipAnalysisResult:
+    """Attach free weekly TDCC big-holder metrics cleanly (separate from broker branches)
+    and refine the overall chip health status when WoW accumulation/distribution is clear.
+    """
+    if not tdcc_info or tdcc_info.get("pct_400_plus") is None:
+        return res
+
+    pct_400 = float(tdcc_info["pct_400_plus"])
+    pct_1000 = (
+        float(tdcc_info["pct_1000_plus"])
+        if tdcc_info.get("pct_1000_plus") is not None
+        else None
+    )
+    delta_400 = (
+        float(tdcc_info["delta_400_plus_pct"])
+        if tdcc_info.get("delta_400_plus_pct") is not None
+        else None
+    )
+    delta_1000 = (
+        float(tdcc_info["delta_1000_plus_pct"])
+        if tdcc_info.get("delta_1000_plus_pct") is not None
+        else None
+    )
+
+    res.tdcc_date = str(tdcc_info.get("data_date") or "")
+    res.tdcc_400_plus_pct = round(pct_400, 2)
+    res.tdcc_1000_plus_pct = round(pct_1000, 2) if pct_1000 is not None else None
+    res.tdcc_400_delta_pct = round(delta_400, 2) if delta_400 is not None else None
+    res.tdcc_1000_delta_pct = round(delta_1000, 2) if delta_1000 is not None else None
+
+    tdcc_note = ""
+    if delta_400 is not None:
+        if delta_400 >= 0.5:
+            tdcc_note = f"集保400張+大戶週增 {delta_400:+.2f}%（現 {pct_400:.1f}%）"
+            if res.status in ("NEUTRAL", "UNKNOWN"):
+                res.status = "HEALTHY"
+        elif delta_400 <= -0.5:
+            tdcc_note = f"集保400張+大戶週減 {delta_400:+.2f}%（現 {pct_400:.1f}%）"
+            if res.status in ("HEALTHY", "NEUTRAL", "UNKNOWN"):
+                res.status = "CAUTION"
+        else:
+            tdcc_note = f"集保400張+持股 {pct_400:.1f}%（週變動 {delta_400:+.2f}%）"
+            if res.status == "UNKNOWN":
+                res.status = "NEUTRAL"
+    else:
+        tdcc_note = f"集保400張+持股 {pct_400:.1f}%（首週建檔）"
+        if res.status == "UNKNOWN":
+            res.status = "HEALTHY" if pct_400 >= 60.0 else "NEUTRAL"
+
+    if tdcc_note:
+        res.note = f"{res.note}；{tdcc_note}" if res.note else tdcc_note
+    return res
 
 
 def _analyze_from_real_exchange_only(
@@ -234,10 +318,11 @@ def _analyze_from_real_exchange_only(
     dealer_net: int,
     short_margin_ratio: float,
     fallback_note: str = "",
+    tdcc_info: Optional[Dict[str, Any]] = None,
 ) -> ChipAnalysisResult:
-    """Honest chip tagging using strictly real TWSE/TPEx institutional flows & day-trade ratio.
+    """Honest chip tagging using strictly real TWSE/TPEx institutional flows, day-trade ratio, and TDCC big-holders.
 
-    Never labels missing/all-zero data as HEALTHY, and keeps unconnected broker-branch separate.
+    Never labels missing/all-zero data as HEALTHY, and keeps unconnected broker-branch strictly separate.
     """
     safe_vol = max(1, int(total_volume))
     dt_vol = int(day_trade_volume)
@@ -270,7 +355,7 @@ def _analyze_from_real_exchange_only(
         base_note = "法人與當沖結構中性"
 
     full_note = f"{fallback_note}{base_note}" if fallback_note else base_note
-    return ChipAnalysisResult(
+    res = ChipAnalysisResult(
         day_trade_ratio=round(day_trade_ratio, 4) if day_trade_ratio is not None else None,
         next_day_trader_ratio=None,
         status=status,
@@ -282,6 +367,7 @@ def _analyze_from_real_exchange_only(
         trust_net_lots=trust_lots,
         dealer_net_lots=dealer_lots,
     )
+    return _apply_tdcc_overlay(res, tdcc_info)
 
 
 class ExchangeRealBranchCollector(BaseBranchCollector):
@@ -408,6 +494,7 @@ class FinMindBranchCollector(BaseBranchCollector):
         trust_net: int = 0,
         dealer_net: int = 0,
         short_margin_ratio: float = 0.0,
+        tdcc_info: Optional[Dict[str, Any]] = None,
     ) -> ChipAnalysisResult:
         res = super().analyze_chips(
             symbol=symbol,
@@ -420,6 +507,7 @@ class FinMindBranchCollector(BaseBranchCollector):
             trust_net=trust_net,
             dealer_net=dealer_net,
             short_margin_ratio=short_margin_ratio,
+            tdcc_info=tdcc_info,
         )
         if res.data_source == "exchange_real" and self._last_error_note:
             res.note = f"{self._last_error_note}{res.note}"

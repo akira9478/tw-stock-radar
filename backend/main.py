@@ -21,6 +21,7 @@ from collectors.history_collector import HistoryCollector
 from collectors.http_client import RateLimitedHttpClient
 from collectors.macro_collector import MacroCollector, seed_demo_macro_series
 from collectors.market_collector import MarketCollector
+from collectors.tdcc_collector import TdccCollector, seed_demo_tdcc
 from config_loader import load_config
 from database import RadarDatabase
 from exporters.base import build_daily_report, export_all
@@ -215,11 +216,16 @@ def run_daily_pipeline(
         db.clear_paper_ledger()
         latest_date = seed_demo_database(db, trading_days=120)
         seed_demo_macro_series(db, db.get_trade_dates())
+        seed_demo_tdcc(db, latest_date)
     else:
         if not skip_network:
             http = _build_http_client(cfg)
             market = MarketCollector(db=db, http=http, progress_cb=progress_cb)
             market.sync_daily_market()
+            try:
+                TdccCollector(db=db, http=http, progress_cb=progress_cb).sync_latest_weekly()
+            except Exception as exc:
+                logging.warning("TDCC weekly sync failed (non-fatal): %s", exc)
             try:
                 MacroCollector(db=db, http=http, progress_cb=progress_cb).sync_macro_series(years=3)
             except Exception as exc:

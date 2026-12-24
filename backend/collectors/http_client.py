@@ -103,3 +103,70 @@ class RateLimitedHttpClient:
         if last_error:
             raise last_error
         raise RuntimeError(f"Unexpected failure fetching {url}")
+
+    def get_text(
+        self,
+        url: str,
+        params: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
+        timeout: Optional[int] = None,
+    ) -> str:
+        """Perform HTTP GET returning decoded text/CSV with rate limiting & exponential backoff."""
+        req_headers = {"Accept": "text/csv, text/plain, */*"}
+        if headers:
+            req_headers.update(headers)
+        req_timeout = int(timeout) if timeout is not None else self.timeout
+
+        last_error: Optional[Exception] = None
+        for attempt in range(self.max_retries + 1):
+            self._respect_rate_limit()
+            try:
+                self._last_request_ts = time.monotonic()
+                resp = self.session.get(
+                    url,
+                    params=params,
+                    headers=req_headers,
+                    timeout=req_timeout,
+                )
+                if resp.status_code in self.RETRYABLE_STATUS:
+                    if attempt < self.max_retries:
+                        wait_s = self.backoff_seconds[min(attempt, len(self.backoff_seconds) - 1)]
+                        logger.warning(
+                            "HTTP %s from %s (attempt %d/%d); backing off %ds",
+                            resp.status_code,
+                            url,
+                            attempt + 1,
+                            self.max_retries,
+                            wait_s,
+                        )
+                        time.sleep(wait_s)
+                        continue
+                    resp.raise_for_status()
+
+                resp.raise_for_status()
+                raw = resp.content
+                for enc in ("utf-8-sig", "utf-8", "cp950", "big5"):
+                    try:
+                        return raw.decode(enc)
+                    except UnicodeDecodeError:
+                        continue
+                return raw.decode("utf-8", errors="replace")
+            except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as exc:
+                last_error = exc
+                if attempt < self.max_retries:
+                    wait_s = self.backoff_seconds[min(attempt, len(self.backoff_seconds) - 1)]
+                    logger.warning(
+                        "Text request error on %s (%s) [attempt %d/%d]; retrying in %ds",
+                        url,
+                        exc,
+                        attempt + 1,
+                        self.max_retries,
+                        wait_s,
+                    )
+                    time.sleep(wait_s)
+                else:
+                    logger.error("Exhausted retries for %s: %s", url, exc)
+                    raise
+        if last_error:
+            raise last_error
+        raise RuntimeError(f"Unexpected failure fetching text from {url}")

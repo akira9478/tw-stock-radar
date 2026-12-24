@@ -155,6 +155,17 @@ CREATE TABLE IF NOT EXISTS paper_skipped_logs (
     skip_reason TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_skipped_logs_date ON paper_skipped_logs(trade_date);
+
+CREATE TABLE IF NOT EXISTS tdcc_holdings (
+    symbol TEXT NOT NULL,
+    data_date TEXT NOT NULL,
+    pct_400_plus REAL NOT NULL,
+    pct_1000_plus REAL NOT NULL,
+    holders_400_plus INTEGER NOT NULL DEFAULT 0,
+    total_holders INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (symbol, data_date)
+);
+CREATE INDEX IF NOT EXISTS idx_tdcc_holdings_date ON tdcc_holdings(data_date);
 """
 
 
@@ -572,6 +583,81 @@ class RadarDatabase:
         """
         with self.connect() as conn:
             return pd.read_sql_query(sql, conn, params=params)
+
+    # ------------------------------------------------------------------
+    # TDCC Weekly Shareholder Distribution Helpers (Free Official Open Data)
+    # ------------------------------------------------------------------
+    def upsert_tdcc_holdings(self, rows: List[Tuple[str, str, float, float, int, int]]) -> int:
+        if not rows:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO tdcc_holdings (
+                    symbol, data_date, pct_400_plus, pct_1000_plus, holders_400_plus, total_holders
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol, data_date) DO UPDATE SET
+                    pct_400_plus=excluded.pct_400_plus,
+                    pct_1000_plus=excluded.pct_1000_plus,
+                    holders_400_plus=excluded.holders_400_plus,
+                    total_holders=excluded.total_holders
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def get_latest_tdcc_date(self) -> Optional[str]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT MAX(data_date) AS d FROM tdcc_holdings").fetchone()
+            return str(row["d"]) if row and row["d"] else None
+
+    def get_tdcc_summary(self, symbol: str, as_of_date: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Return latest weekly TDCC 400+/1000+ lot concentration & WoW delta if >= 2 weeks stored."""
+        with self.connect() as conn:
+            if as_of_date:
+                rows = conn.execute(
+                    """
+                    SELECT data_date, pct_400_plus, pct_1000_plus, holders_400_plus, total_holders
+                    FROM tdcc_holdings
+                    WHERE symbol=? AND data_date <= ?
+                    ORDER BY data_date DESC
+                    LIMIT 2
+                    """,
+                    (symbol, as_of_date),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT data_date, pct_400_plus, pct_1000_plus, holders_400_plus, total_holders
+                    FROM tdcc_holdings
+                    WHERE symbol=?
+                    ORDER BY data_date DESC
+                    LIMIT 2
+                    """,
+                    (symbol,),
+                ).fetchall()
+
+        if not rows:
+            return None
+
+        cur = rows[0]
+        prev = rows[1] if len(rows) >= 2 else None
+        pct_400 = round(float(cur["pct_400_plus"]), 2)
+        pct_1000 = round(float(cur["pct_1000_plus"]), 2)
+        delta_400 = round(pct_400 - float(prev["pct_400_plus"]), 2) if prev else None
+        delta_1000 = round(pct_1000 - float(prev["pct_1000_plus"]), 2) if prev else None
+
+        return {
+            "data_date": str(cur["data_date"]),
+            "prev_date": str(prev["data_date"]) if prev else None,
+            "pct_400_plus": pct_400,
+            "pct_1000_plus": pct_1000,
+            "delta_400_plus_pct": delta_400,
+            "delta_1000_plus_pct": delta_1000,
+            "holders_400_plus": int(cur["holders_400_plus"]),
+            "total_holders": int(cur["total_holders"]),
+        }
 
     # ------------------------------------------------------------------
     # Paper Portfolio Helpers
