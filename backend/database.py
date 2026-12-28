@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -422,6 +423,22 @@ class RadarDatabase:
                 """,
                 (task_key, symbol, last_synced_date, source, updated_at),
             )
+
+    def get_checkpoint(self, task_key: str, symbol: str) -> Optional[str]:
+        """Convenience alias for `get_sync_checkpoint`."""
+        return self.get_sync_checkpoint(task_key, symbol)
+
+    def set_checkpoint(
+        self,
+        task_key: str,
+        symbol: str,
+        last_synced_date: str,
+        source: str = "system",
+        updated_at: Optional[str] = None,
+    ) -> None:
+        """Convenience alias for `set_sync_checkpoint` with automatic timestamp."""
+        ts = updated_at or dt.datetime.now().isoformat(timespec="seconds")
+        self.set_sync_checkpoint(task_key, symbol, last_synced_date, source, ts)
 
     def get_existing_dates(self, symbol: str) -> set[str]:
         with self.connect() as conn:
