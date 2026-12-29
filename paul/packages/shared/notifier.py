@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -455,17 +456,25 @@ class PaulNotifier:
 
         tg = self.cfg.get("telegram", {}) or {}
         if tg.get("enabled") and tg.get("bot_token") and tg.get("chat_id"):
-            results["channels"]["telegram"] = self._push_telegram(
-                str(tg["bot_token"]), str(tg["chat_id"]), header_text, valid_cards
-            )
-            logger.info("Pushed %d Paul card(s) to Telegram chat %s", len(valid_cards), tg["chat_id"])
+            try:
+                results["channels"]["telegram"] = self._push_telegram(
+                    str(tg["bot_token"]), str(tg["chat_id"]), header_text, valid_cards
+                )
+                logger.info("Pushed %d Paul card(s) to Telegram chat %s", len(valid_cards), tg["chat_id"])
+            except Exception as exc:
+                logger.error("Paul Telegram push failed after retries: %s", exc)
+                results["channels"]["telegram"] = {"ok": False, "error": str(exc)}
 
         dc = self.cfg.get("discord", {}) or {}
         if dc.get("enabled") and dc.get("webhook_url"):
-            results["channels"]["discord"] = self._push_discord(
-                str(dc["webhook_url"]), header_text, valid_cards
-            )
-            logger.info("Pushed %d Paul card(s) to Discord webhook", len(valid_cards))
+            try:
+                results["channels"]["discord"] = self._push_discord(
+                    str(dc["webhook_url"]), header_text, valid_cards
+                )
+                logger.info("Pushed %d Paul card(s) to Discord webhook", len(valid_cards))
+            except Exception as exc:
+                logger.error("Paul Discord push failed after retries: %s", exc)
+                results["channels"]["discord"] = {"ok": False, "error": str(exc)}
 
         if not results["channels"]:
             logger.warning("Paul notifier rendered %d card(s), but no Telegram/Discord channel is enabled.", len(valid_cards))
@@ -473,64 +482,89 @@ class PaulNotifier:
 
     def _push_telegram(self, bot_token: str, chat_id: str, caption: str, cards: List[Path]) -> Dict[str, Any]:
         base = f"https://api.telegram.org/bot{bot_token}"
-        if len(cards) >= 2:
-            media_payload = []
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, 4):
+            try:
+                if len(cards) >= 2:
+                    media_payload = []
+                    opened = []
+                    files_map = {}
+                    try:
+                        for idx, cp in enumerate(cards):
+                            key = f"photo{idx}"
+                            item: Dict[str, Any] = {"type": "photo", "media": f"attach://{key}"}
+                            if idx == 0:
+                                item["caption"] = caption[:1000]
+                            media_payload.append(item)
+                            fh = cp.open("rb")
+                            opened.append(fh)
+                            files_map[key] = (cp.name, fh, "image/png")
+                        requests.post(
+                            f"{base}/sendMediaGroup",
+                            data={"chat_id": chat_id, "media": json.dumps(media_payload, ensure_ascii=False)},
+                            files=files_map,
+                            timeout=30,
+                        ).raise_for_status()
+                    finally:
+                        for fh in opened:
+                            try:
+                                fh.close()
+                            except Exception:
+                                pass
+                    return {"ok": True, "photos_sent": len(cards)}
+                if len(cards) == 1:
+                    with cards[0].open("rb") as fh:
+                        requests.post(
+                            f"{base}/sendPhoto",
+                            data={"chat_id": chat_id, "caption": caption[:1000]},
+                            files={"photo": fh},
+                            timeout=25,
+                        ).raise_for_status()
+                    return {"ok": True, "photos_sent": 1}
+                return {"ok": True, "photos_sent": 0}
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                last_exc = exc
+                if attempt < 3:
+                    logger.warning("Telegram upload reset/timeout (attempt %d/3); retrying in %ds...", attempt, attempt * 3)
+                    time.sleep(attempt * 3)
+                    continue
+                raise
+        if last_exc:
+            raise last_exc
+        return {"ok": True, "photos_sent": 0}
+
+    def _push_discord(self, webhook_url: str, content: str, cards: List[Path]) -> Dict[str, Any]:
+        if not cards:
+            return {"ok": True, "photos_sent": 0}
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, 4):
             opened = []
             files_map = {}
             try:
                 for idx, cp in enumerate(cards):
-                    key = f"photo{idx}"
-                    item: Dict[str, Any] = {"type": "photo", "media": f"attach://{key}"}
-                    if idx == 0:
-                        item["caption"] = caption[:1000]
-                    media_payload.append(item)
                     fh = cp.open("rb")
                     opened.append(fh)
-                    files_map[key] = (cp.name, fh, "image/png")
+                    files_map[f"files[{idx}]"] = (cp.name, fh, "image/png")
                 requests.post(
-                    f"{base}/sendMediaGroup",
-                    data={"chat_id": chat_id, "media": json.dumps(media_payload, ensure_ascii=False)},
+                    webhook_url,
+                    data={"content": content[:1900]},
                     files=files_map,
                     timeout=30,
                 ).raise_for_status()
+                return {"ok": True, "photos_sent": len(cards)}
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                last_exc = exc
+                if attempt < 3:
+                    logger.warning("Discord upload reset/timeout (attempt %d/3); retrying in %ds...", attempt, attempt * 3)
+                    time.sleep(attempt * 3)
+                    continue
+                raise
             finally:
                 for fh in opened:
                     try:
                         fh.close()
                     except Exception:
                         pass
-            return {"ok": True, "photos_sent": len(cards)}
-        if len(cards) == 1:
-            with cards[0].open("rb") as fh:
-                requests.post(
-                    f"{base}/sendPhoto",
-                    data={"chat_id": chat_id, "caption": caption[:1000]},
-                    files={"photo": fh},
-                    timeout=25,
-                ).raise_for_status()
-            return {"ok": True, "photos_sent": 1}
-        return {"ok": True, "photos_sent": 0}
-
-    def _push_discord(self, webhook_url: str, content: str, cards: List[Path]) -> Dict[str, Any]:
-        if not cards:
-            return {"ok": True, "photos_sent": 0}
-        opened = []
-        files_map = {}
-        try:
-            for idx, cp in enumerate(cards):
-                fh = cp.open("rb")
-                opened.append(fh)
-                files_map[f"files[{idx}]"] = (cp.name, fh, "image/png")
-            requests.post(
-                webhook_url,
-                data={"content": content[:1900]},
-                files=files_map,
-                timeout=30,
-            ).raise_for_status()
-        finally:
-            for fh in opened:
-                try:
-                    fh.close()
-                except Exception:
-                    pass
+        if last_exc:
+            raise last_exc
         return {"ok": True, "photos_sent": len(cards)}

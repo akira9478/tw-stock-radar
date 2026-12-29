@@ -959,26 +959,34 @@ class HeadlessChartNotifier:
 
         tg_cfg = self.cfg.get("telegram", {})
         if tg_cfg.get("enabled") and tg_cfg.get("bot_token") and tg_cfg.get("chat_id"):
-            tg_res = self._push_telegram(
-                bot_token=str(tg_cfg["bot_token"]),
-                chat_id=str(tg_cfg["chat_id"]),
-                header_text=header_text,
-                core_cards=core_cards,
-                charts=extra_charts,
-            )
-            results["channels"]["telegram"] = tg_res
-            logger.info("Pushed %d image(s) to Telegram chat %s", tg_res.get("photos_sent", 0), tg_cfg["chat_id"])
+            try:
+                tg_res = self._push_telegram(
+                    bot_token=str(tg_cfg["bot_token"]),
+                    chat_id=str(tg_cfg["chat_id"]),
+                    header_text=header_text,
+                    core_cards=core_cards,
+                    charts=extra_charts,
+                )
+                results["channels"]["telegram"] = tg_res
+                logger.info("Pushed %d image(s) to Telegram chat %s", tg_res.get("photos_sent", 0), tg_cfg["chat_id"])
+            except Exception as exc:
+                logger.error("Telegram push failed (non-fatal): %s", exc)
+                results["channels"]["telegram"] = {"ok": False, "error": str(exc)}
 
         dc_cfg = self.cfg.get("discord", {})
         if dc_cfg.get("enabled") and dc_cfg.get("webhook_url"):
-            dc_res = self._push_discord(
-                webhook_url=str(dc_cfg["webhook_url"]),
-                header_text=header_text,
-                core_cards=core_cards,
-                charts=extra_charts,
-            )
-            results["channels"]["discord"] = dc_res
-            logger.info("Pushed %d image(s) to Discord webhook", dc_res.get("photos_sent", 0))
+            try:
+                dc_res = self._push_discord(
+                    webhook_url=str(dc_cfg["webhook_url"]),
+                    header_text=header_text,
+                    core_cards=core_cards,
+                    charts=extra_charts,
+                )
+                results["channels"]["discord"] = dc_res
+                logger.info("Pushed %d image(s) to Discord webhook", dc_res.get("photos_sent", 0))
+            except Exception as exc:
+                logger.error("Discord push failed (non-fatal): %s", exc)
+                results["channels"]["discord"] = {"ok": False, "error": str(exc)}
 
         if not results["channels"]:
             logger.warning(
