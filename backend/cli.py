@@ -25,11 +25,13 @@ for _stream in (sys.stdout, sys.stderr):
             pass
 
 from config_loader import load_config
+from config_wizard import run_config_wizard
 from main import (
     make_progress_emitter,
     run_backtest_pipeline,
     run_daily_pipeline,
     run_sync_history,
+    run_sync_themes_pipeline,
     setup_logging,
 )
 
@@ -170,6 +172,36 @@ def sync(
         console.print(Panel.fit(f"[green]歷史資料庫同步完成[/green]\n{json.dumps(res, ensure_ascii=False, indent=2)}"))
 
 
+@app.command(name="sync-themes")
+def sync_themes(
+    force: bool = typer.Option(True, "--force/--no-force", help="強制立即重拉最新細族群（預設強制更新）"),
+    config: Optional[Path] = typer.Option(None, "--config", "-c", help="自訂 config.yaml 路徑"),
+    json_progress: bool = typer.Option(
+        False, "--json-progress", help="以 NDJSON 輸出即時進度供 GUI 讀取"
+    ),
+) -> None:
+    """從官方產業價值鏈 (ic.tpex.org.tw) ＋ MoneyDJ 同步最新細族群與概念股對照表。"""
+    cfg = load_config(config)
+    setup_logging(cfg.get("app", {}).get("log_level", "INFO"), json_progress=json_progress)
+    res = run_sync_themes_pipeline(
+        cfg=cfg,
+        force=force,
+        progress_cb=make_progress_emitter(json_progress),
+    )
+    if json_progress:
+        print(json.dumps({"type": "result", "ok": True, "mode": "sync-themes", "data": res}, ensure_ascii=False), flush=True)
+    else:
+        console.print(
+            Panel.fit(
+                f"[bold green]細族群與概念股同步完成[/bold green]\n"
+                f"總細族群數：[bold]{res.get('theme_count', 0)}[/bold] 組（成分對應 {res.get('mapping_count', 0):,} 筆）\n"
+                f"官方產業鏈 (ic.tpex.org.tw)：{res.get('ic_tpex_rows', 0):,} 筆\n"
+                f"MoneyDJ 概念股／細產業：{res.get('moneydj_rows', 0):,} 筆",
+                border_style="green",
+            )
+        )
+
+
 @app.command()
 def backtest(
     years: Optional[int] = typer.Option(None, "--years", "-y", help="回測年數（未指定時讀取 config.yaml）"),
@@ -210,6 +242,42 @@ def backtest(
                 border_style="magenta",
             )
         )
+        strat_stats = rep.get("strategy_stats") or {}
+        if strat_stats:
+            st_table = Table(title="各策略歷史回測績效排行（供決定留用或關閉策略）")
+            st_table.add_column("策略名稱", style="bold cyan")
+            st_table.add_column("代碼", style="dim")
+            st_table.add_column("交易次數", justify="right")
+            st_table.add_column("勝率", justify="right")
+            st_table.add_column("平均報酬", justify="right")
+            st_table.add_column("累計淨損益", justify="right")
+            ranked = sorted(
+                strat_stats.values(),
+                key=lambda x: (float(x.get("total_pnl", 0.0)), float(x.get("win_rate", 0.0))),
+                reverse=True,
+            )
+            for item in ranked:
+                pnl = float(item.get("total_pnl", 0.0))
+                wr = float(item.get("win_rate", 0.0)) * 100.0
+                avg_r = float(item.get("avg_return_pct", 0.0)) * 100.0
+                pnl_col = "green" if pnl >= 0 else "red"
+                st_table.add_row(
+                    str(item.get("strategy_name", "")),
+                    str(item.get("strategy_id", "")),
+                    str(item.get("trades", 0)),
+                    f"{wr:.1f}%",
+                    f"{avg_r:+.2f}%",
+                    f"[{pnl_col}]{pnl:+,.0f}[/{pnl_col}]",
+                )
+            console.print(st_table)
+
+
+@app.command(name="config")
+def configure(
+    config: Optional[Path] = typer.Option(None, "--config", "-c", help="自訂 config.yaml 路徑"),
+) -> None:
+    """啟動對話式設定精靈（自動帶入現有 config.yaml 作為預設值，免手改 YAML）。"""
+    raise typer.Exit(code=run_config_wizard(config))
 
 
 @app.command()
@@ -226,11 +294,13 @@ def menu(
                 "[3] 更新歷史資料庫（證交所/櫃買 ＋ FinMind/yfinance 斷點續傳）\n"
                 "[4] 執行歷史投資組合回測 (Demo)\n"
                 "[5] 執行歷史投資組合回測 (本地 SQLite)\n"
+                "[6] 互動式設定精靈（修改 config.yaml，自動帶入原設定）\n"
+                "[7] 更新細族群／概念股表（官方產業鏈 ＋ MoneyDJ）\n"
                 "[0] 離開",
                 border_style="blue",
             )
         )
-        choice = Prompt.ask("請選擇操作項目", choices=["0", "1", "2", "3", "4", "5"], default="1")
+        choice = Prompt.ask("請選擇操作項目", choices=["0", "1", "2", "3", "4", "5", "6", "7"], default="1")
         if choice == "0":
             console.print("[dim]已離開 TW-Stock-Radar。[/dim]")
             break
@@ -244,6 +314,10 @@ def menu(
             backtest(years=2, demo=True, config=config, json_progress=False)
         elif choice == "5":
             backtest(years=None, demo=False, config=config, json_progress=False)
+        elif choice == "6":
+            run_config_wizard(config)
+        elif choice == "7":
+            sync_themes(force=True, config=config, json_progress=False)
 
 
 if __name__ == "__main__":

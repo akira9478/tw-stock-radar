@@ -43,6 +43,7 @@ class BacktestReport:
     max_drawdown_pct: float
     total_trades: int
     strategy_win_rates: Dict[str, float] = field(default_factory=dict)
+    strategy_stats: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     equity_curve: List[Dict[str, Any]] = field(default_factory=list)
     trades: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -61,6 +62,7 @@ class BacktestReport:
             "strategy_win_rates": {
                 k: round(v, 4) for k, v in self.strategy_win_rates.items()
             },
+            "strategy_stats": self.strategy_stats,
             "equity_curve": self.equity_curve,
             "recent_trades": self.trades[-20:],
         }
@@ -319,14 +321,29 @@ class PortfolioBacktester:
         if math.isinf(profit_factor) or math.isnan(profit_factor):
             profit_factor = 0.0
 
-        # Per-strategy win rate table
+        # Per-strategy win rate & detailed performance table
         strat_buckets: Dict[str, List[BacktestTrade]] = {}
         for t in closed_trades:
             strat_buckets.setdefault(t.strategy_id, []).append(t)
         strat_win_rates: Dict[str, float] = {}
+        strat_stats: Dict[str, Dict[str, Any]] = {}
         for sid, tlist in strat_buckets.items():
             w_cnt = sum(1 for t in tlist if t.net_pnl > 0)
-            strat_win_rates[sid] = round(w_cnt / len(tlist), 4) if tlist else 0.55
+            wr = round(w_cnt / len(tlist), 4) if tlist else 0.55
+            strat_win_rates[sid] = wr
+            cls_ref = STRATEGY_CLASSES.get(sid)
+            sname = cls_ref.strategy_name if cls_ref else sid
+            avg_ret = sum(t.return_pct for t in tlist) / len(tlist) if tlist else 0.0
+            tot_pnl = sum(t.net_pnl for t in tlist)
+            strat_stats[sid] = {
+                "strategy_id": sid,
+                "strategy_name": sname,
+                "trades": len(tlist),
+                "wins": w_cnt,
+                "win_rate": wr,
+                "avg_return_pct": round(avg_ret, 4),
+                "total_pnl": round(tot_pnl, 2),
+            }
 
         if progress_cb:
             progress_cb("backtest", 100, f"歷史回測完成：共 {len(closed_trades)} 筆交易，勝率 {win_rate*100:.1f}%")
@@ -343,6 +360,7 @@ class PortfolioBacktester:
             max_drawdown_pct=max_drawdown,
             total_trades=len(closed_trades),
             strategy_win_rates=strat_win_rates,
+            strategy_stats=strat_stats,
             equity_curve=equity_curve,
             trades=[t.__dict__ for t in closed_trades],
         )

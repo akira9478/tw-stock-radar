@@ -366,7 +366,8 @@ class HeadlessChartNotifier:
             bx = 2.2 + idx * (bw + 0.88)
             ax.add_patch(FancyBboxPatch((bx, by), bw, bh, boxstyle="round,pad=0.02,rounding_size=0.12", facecolor=BG_CARD, edgecolor=BORDER, linewidth=0.9))
             ax.text(bx + 0.9, by + bh * 0.77, k, color=TXT_SUB, fontsize=7.6, va="center")
-            ax.text(bx + 0.9, by + bh * 0.44, v, color=vcol, fontsize=10.2, fontweight="bold", va="center")
+            v_fs = 8.4 if len(v) >= 9 else (9.0 if len(v) >= 7 else 10.2)
+            ax.text(bx + 0.9, by + bh * 0.44, v, color=vcol, fontsize=v_fs, fontweight="bold", va="center")
             ax.text(bx + 0.9, by + bh * 0.15, sub, color=TXT_MUTED, fontsize=6.9, va="center")
         cursor -= h_kpis
 

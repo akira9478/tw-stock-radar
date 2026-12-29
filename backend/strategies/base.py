@@ -398,7 +398,7 @@ class GlobalFilter:
 
     def __init__(self, cfg: Dict[str, Any]) -> None:
         gf = cfg.get("global_filters", {})
-        self.min_avg_turnover_twd = float(gf.get("min_avg_turnover_twd", 50_000_000))
+        self.min_avg_turnover_twd = float(gf.get("min_avg_turnover_twd", 200_000_000))
         self.min_price = float(gf.get("min_price", 15.0))
         self.max_price = float(gf.get("max_price", 2000.0))
         self.max_next_day_trader_ratio = float(gf.get("max_next_day_trader_ratio", 0.15))

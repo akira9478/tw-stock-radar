@@ -43,11 +43,12 @@ data_sources:
 
 # 全局過濾器（套用於所有策略）
 global_filters:
-  min_avg_turnover_twd: 50000000   # 最小 5 日均成交金額（預設 5,000 萬台幣）
+  min_avg_turnover_twd: 200000000  # 最小 5 日均成交金額（預設 2 億台幣，過濾冷門小型股）
   min_price: 15.0                  # 最低股價
   max_price: 2000.0                # 最高股價
   max_next_day_trader_ratio: 0.15  # 隔日沖警戒／剔除門檻 (15%)
   exclude_high_next_day_trader: false  # false=選完做籌碼警示標示不隱藏；true=超過門檻自動剔除
+  min_matched_strategies: 1        # 1=標準(共振自動加權排前)；2=嚴格雙共振(多方須至少中2支策略)
 
 # 大盤多空溫度計與水位上限對照
 market_weather:

@@ -27,6 +27,7 @@ from collectors.industry_flows_collector import (
 from collectors.macro_collector import MacroCollector, seed_demo_macro_series
 from collectors.market_collector import MarketCollector
 from collectors.tdcc_collector import TdccCollector, seed_demo_tdcc
+from collectors.themes_collector import ThemesCollector, seed_demo_themes
 from config_loader import load_config
 from database import RadarDatabase
 from exporters.base import build_daily_report, export_all
@@ -164,6 +165,10 @@ def run_sync_history(
             ind_flows.sync_market_daily_flows(recent_dates, max_backfill_days=70)
     except Exception as exc:
         logging.warning("Industry/flows backfill failed (non-fatal): %s", exc)
+    try:
+        ThemesCollector(db=db, http=http, progress_cb=progress_cb).sync_all_themes(force=False)
+    except Exception as exc:
+        logging.warning("Fine themes sync failed (non-fatal): %s", exc)
     coverage = db.get_history_coverage_stats()
     if progress_cb:
         progress_cb(
@@ -180,6 +185,19 @@ def run_sync_history(
         "history_stats": hist_stats,
         "coverage": coverage,
     }
+
+
+def run_sync_themes_pipeline(
+    cfg: Dict[str, Any],
+    force: bool = True,
+    progress_cb: Optional[Callable[[str, int, str], None]] = None,
+) -> Dict[str, Any]:
+    """Sync fine-grained sub-industries & concept themes from official ic.tpex.org.tw + MoneyDJ."""
+    db = RadarDatabase(cfg["_meta"]["db_path_resolved"])
+    http = _build_http_client(cfg)
+    collector = ThemesCollector(db=db, http=http, progress_cb=progress_cb)
+    stats = collector.sync_all_themes(force=force)
+    return {"ok": True, **stats}
 
 
 def run_backtest_pipeline(
@@ -231,6 +249,7 @@ def run_daily_pipeline(
         seed_demo_macro_series(db, db.get_trade_dates())
         seed_demo_tdcc(db, latest_date)
         seed_demo_industries_and_flows(db, db.get_trade_dates())
+        seed_demo_themes(db)
     else:
         if not skip_network:
             http = _build_http_client(cfg)

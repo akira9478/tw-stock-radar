@@ -80,6 +80,9 @@ class StrategyRunner:
         self.exclude_high_next_day = bool(
             cfg.get("global_filters", {}).get("exclude_high_next_day_trader", False)
         )
+        self.min_matched_strategies = max(
+            1, int(cfg.get("global_filters", {}).get("min_matched_strategies", 1) or 1)
+        )
         self.strategies: List[BaseStrategy] = self._load_enabled_strategies()
 
     def _load_enabled_strategies(self) -> List[BaseStrategy]:
@@ -148,7 +151,11 @@ class StrategyRunner:
                         "strong_ratio": round(strong_r, 3),
                     }
 
-            # User-defined custom_themes from config.yaml (accepts list or comma-separated string)
+            # Merge auto-synced SQLite fine themes (ic.tpex.org.tw + MoneyDJ) with user custom_themes
+            combined_themes: Dict[str, List[str]] = {}
+            for t_name, syms in db.get_all_themes_map().items():
+                combined_themes[t_name] = list(syms)
+
             raw_themes = self.cfg.get("custom_themes") or {}
             if isinstance(raw_themes, dict):
                 for t_name, members in raw_themes.items():
@@ -161,20 +168,30 @@ class StrategyRunner:
                         sym_list = [str(x).strip() for x in members if str(x).strip()]
                     else:
                         sym_list = []
-                    chgs = []
-                    for s_code in sym_list:
-                        symbol_to_themes.setdefault(s_code, []).append(t_label)
-                        if s_code in day_chg_map:
-                            chgs.append(day_chg_map[s_code])
-                    if chgs:
-                        cnt = len(chgs)
-                        theme_breadth_map[t_label] = {
-                            "industry_name": t_label,
-                            "is_custom": True,
-                            "count": cnt,
-                            "avg_change_pct": round(sum(chgs) / cnt, 2),
-                            "strong_ratio": round(sum(1 for c in chgs if c >= 2.0) / cnt, 3),
-                        }
+                    if sym_list:
+                        existing_set = set(combined_themes.get(t_label, []))
+                        merged_list = list(combined_themes.get(t_label, []))
+                        for sc in sym_list:
+                            if sc not in existing_set:
+                                existing_set.add(sc)
+                                merged_list.append(sc)
+                        combined_themes[t_label] = merged_list
+
+            for t_label, sym_list in combined_themes.items():
+                chgs = []
+                for s_code in sym_list:
+                    symbol_to_themes.setdefault(s_code, []).append(t_label)
+                    if s_code in day_chg_map:
+                        chgs.append(day_chg_map[s_code])
+                if chgs:
+                    cnt = len(chgs)
+                    theme_breadth_map[t_label] = {
+                        "industry_name": t_label,
+                        "is_custom": True,
+                        "count": cnt,
+                        "avg_change_pct": round(sum(chgs) / cnt, 2),
+                        "strong_ratio": round(sum(1 for c in chgs if c >= 2.0) / cnt, 3),
+                    }
         except Exception as exc:
             logger.debug("Sector/theme breadth precompute skipped: %s", exc)
 
@@ -419,6 +436,14 @@ class StrategyRunner:
             final_picks.append(signal)
             seen_symbols.add(signal.symbol)
             picked_by_symbol[signal.symbol] = signal
+
+        # Optional strict resonance gate: when min_matched_strategies >= 2, keep only LONG picks
+        # confirmed by >= N distinct strategies (SHORT risk alerts remain visible).
+        if self.min_matched_strategies >= 2:
+            final_picks = [
+                p for p in final_picks
+                if p.direction == "SHORT" or len(p.matched_strategies) >= self.min_matched_strategies
+            ]
 
         if progress_cb:
             progress_cb(

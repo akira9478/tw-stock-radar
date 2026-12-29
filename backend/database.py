@@ -185,6 +185,15 @@ CREATE TABLE IF NOT EXISTS ex_dividend_events (
     applied_at TEXT NOT NULL,
     PRIMARY KEY (symbol, ex_date)
 );
+
+CREATE TABLE IF NOT EXISTS stock_themes (
+    theme_name TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'ic_tpex',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (theme_name, symbol, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_themes_symbol ON stock_themes(symbol);
 """
 
 
@@ -901,6 +910,55 @@ class RadarDatabase:
                 "prices_updated": cur_p.rowcount,
                 "trades_adjusted": adjusted_trades,
                 "adj_factor": round(adj_factor, 6),
+            }
+
+    # ------------------------------------------------------------------
+    # Fine-Grained Sub-Industry / Concept Themes (ic.tpex.org.tw + MoneyDJ)
+    # ------------------------------------------------------------------
+    def replace_themes_for_source(
+        self, source: str, rows: List[Tuple[str, str, str, str]]
+    ) -> int:
+        """Atomically replace all theme mappings for a given source (only when rows is non-empty)."""
+        if not rows:
+            return 0
+        with self.connect() as conn:
+            conn.execute("DELETE FROM stock_themes WHERE source=?", (source,))
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO stock_themes (theme_name, symbol, source, updated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def get_all_themes_map(self) -> Dict[str, List[str]]:
+        """Return {theme_name: [symbol1, symbol2, ...]} merged across all synced theme sources."""
+        out: Dict[str, List[str]] = {}
+        seen: Dict[str, set[str]] = {}
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT theme_name, symbol FROM stock_themes ORDER BY theme_name, symbol"
+            ).fetchall()
+        for r in rows:
+            tn = str(r["theme_name"]).strip()
+            sym = str(r["symbol"]).strip()
+            if not tn or not sym:
+                continue
+            s = seen.setdefault(tn, set())
+            if sym not in s:
+                s.add(sym)
+                out.setdefault(tn, []).append(sym)
+        return out
+
+    def get_themes_stats(self) -> Dict[str, int]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(DISTINCT theme_name) AS tc, COUNT(*) AS mc FROM stock_themes"
+            ).fetchone()
+            return {
+                "theme_count": int(row["tc"] or 0) if row else 0,
+                "mapping_count": int(row["mc"] or 0) if row else 0,
             }
 
     # ------------------------------------------------------------------

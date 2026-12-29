@@ -1445,7 +1445,7 @@
     if (m["paper_portfolio.max_position_pct"] != null) setVal("cfg-max-pos-pct", Math.round(Number(m["paper_portfolio.max_position_pct"]) * 100));
     if (m["paper_portfolio.max_exposure_pct"] != null) setVal("cfg-max-exp-pct", Math.round(Number(m["paper_portfolio.max_exposure_pct"]) * 100));
     setVal("cfg-exec-mode", m["paper_portfolio.execution_mode"] || "T_PLUS_1_OPEN");
-    setVal("cfg-min-turnover", m["global_filters.min_avg_turnover_twd"] != null ? m["global_filters.min_avg_turnover_twd"] : 50000000);
+    setVal("cfg-min-turnover", m["global_filters.min_avg_turnover_twd"] != null ? m["global_filters.min_avg_turnover_twd"] : 200000000);
 
     setChk("cfg-st-momentum", m["strategies.momentum_breakout.enabled"] !== false);
     setChk("cfg-st-trust", m["strategies.trust_buy_safe.enabled"] !== false);
@@ -1494,7 +1494,7 @@
       "data_sources.branch_collector.provider": { value: val("cfg-branch-provider"), type: "string" },
       "data_sources.branch_collector.custom_endpoint": { value: val("cfg-branch-endpoint").trim(), type: "string" },
       "backtest.years": { value: historyYears, type: "number" },
-      "global_filters.min_avg_turnover_twd": { value: Number(val("cfg-min-turnover") || 50000000), type: "number" },
+      "global_filters.min_avg_turnover_twd": { value: Number(val("cfg-min-turnover") || 200000000), type: "number" },
       "global_filters.max_next_day_trader_ratio": { value: Number((Number(val("cfg-nd-threshold") || 15) / 100).toFixed(4)), type: "number" },
       "global_filters.exclude_high_next_day_trader": { value: chk("cfg-exclude-nd"), type: "bool" },
       "paper_portfolio.initial_capital": { value: Number(val("cfg-initial-capital") || 10000000), type: "number" },

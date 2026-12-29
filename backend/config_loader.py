@@ -36,11 +36,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         },
     },
     "global_filters": {
-        "min_avg_turnover_twd": 50_000_000,
+        "min_avg_turnover_twd": 200_000_000,
         "min_price": 15.0,
         "max_price": 2000.0,
         "max_next_day_trader_ratio": 0.15,
         "exclude_high_next_day_trader": False,
+        "min_matched_strategies": 1,
     },
     "market_weather": {
         "bull_exposure_pct": 0.80,
