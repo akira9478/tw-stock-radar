@@ -40,9 +40,9 @@ logger = logging.getLogger(__name__)
 
 # Public Sysjust broker web mirrors (same HTML table format, zero CAPTCHA, zero login)
 DEFAULT_SYSJUST_MIRRORS: List[str] = [
-    "https://fubon-ebrokerdj.fbs.com.tw",
     "https://just2.entrust.com.tw",
     "https://djinfo.cathaysec.com.tw",
+    "https://fubon-ebrokerdj.fbs.com.tw",
     "https://concords.moneydj.com",
 ]
 
@@ -546,9 +546,15 @@ def _match_retail_hub(branch_name: str, custom_list: Sequence[str]) -> bool:
             continue
         kw_compact = kw.replace("-", "").replace(" ", "")
         # Short HQ names like "國泰", "富邦", "元大", "永豐金", "新光", "玉山", "台新"
-        # match exact HQ / 總公司 / 綜合 so regional branches like 富邦-嘉義 aren't misclassified as retail HQ
+        # match exact HQ / 證券 / 總公司 / 綜合 so regional branches like 富邦-嘉義 aren't misclassified as retail HQ
         if len(kw_compact) <= 3:
-            if bn_compact == kw_compact or bn_compact in (f"{kw_compact}總公司", f"{kw_compact}綜合"):
+            if bn_compact in (
+                kw_compact,
+                f"{kw_compact}證券",
+                f"{kw_compact}綜合",
+                f"{kw_compact}綜合證券",
+                f"{kw_compact}總公司",
+            ):
                 return True
         else:
             if kw_compact in bn_compact:

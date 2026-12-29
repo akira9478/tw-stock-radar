@@ -43,22 +43,37 @@ _TW_ADDR_RE = re.compile(
     r"\s*(?P<dist>[\u4e00-\u9fff]{1,3}(?:區|鄉|鎮|市))?"
 )
 
+_PARK_LOCATIONS: Tuple[Tuple[str, str, str], ...] = (
+    ("新竹科學", "新竹市", "東區"),
+    ("竹科", "新竹市", "東區"),
+    ("竹南科學", "苗栗縣", "竹南鎮"),
+    ("中部科學", "台中市", "西屯區"),
+    ("南部科學", "台南市", "新市區"),
+    ("台南科學", "台南市", "新市區"),
+    ("高雄科學", "高雄市", "路竹區"),
+    ("路竹科學", "高雄市", "路竹區"),
+    ("內湖科技園區", "台北市", "內湖區"),
+    ("南港軟體", "台北市", "南港區"),
+)
+
 
 def parse_tw_city_district(address: str) -> Tuple[str, str]:
-    """Extract normalized (city, district) from a Taiwan postal address (normalizes 臺 -> 台)."""
+    """Extract normalized (city, district) from a Taiwan postal address (normalizes 臺 -> 台, handles science parks)."""
     raw = str(address or "").strip().replace("臺", "台")
     if not raw:
         return "", ""
     m = _TW_ADDR_RE.search(raw)
-    if not m:
-        return "", ""
-    city = m.group("city")
-    # Preserve 市/縣 distinction cleanly by matching original suffix
-    full_span = m.group(0)
-    city_suffix = "市" if f"{city}市" in full_span else ("縣" if f"{city}縣" in full_span else "")
-    city_full = f"{city}{city_suffix}" if city_suffix else city
-    dist = str(m.group("dist") or "").strip()
-    return city_full, dist
+    if m:
+        city = m.group("city")
+        full_span = m.group(0)
+        city_suffix = "市" if f"{city}市" in full_span else ("縣" if f"{city}縣" in full_span else "")
+        city_full = f"{city}{city_suffix}" if city_suffix else city
+        dist = str(m.group("dist") or "").strip()
+        return city_full, dist
+    for kw, city_full, dist in _PARK_LOCATIONS:
+        if kw in raw:
+            return city_full, dist
+    return "", ""
 
 # Official Taiwan Securities Industry Code -> Standard Name
 TW_INDUSTRY_CODE_MAP: Dict[str, str] = {
@@ -164,6 +179,21 @@ class IndustryAndFlowsCollector:
         """Sync TWSE + TPEx industry classifications & company registered addresses once every 7 days."""
         today = dt.date.today()
         if not force:
+            # Repair any previously stored addresses (e.g. 新竹科學園區) locally without network
+            with self.db.connect() as conn:
+                unparsed = conn.execute(
+                    "SELECT symbol, company_address FROM stocks WHERE company_address != '' AND company_city = ''"
+                ).fetchall()
+            if unparsed:
+                repaired = []
+                for r in unparsed:
+                    c, d = parse_tw_city_district(str(r["company_address"]))
+                    if c:
+                        repaired.append((str(r["company_address"]), c, d, str(r["symbol"])))
+                if repaired:
+                    self.db.update_stock_addresses(repaired)
+                    logger.info("Repaired parsed city/district for %d science-park company addresses", len(repaired))
+
             last_str = self.db.get_checkpoint("industry_meta", "ALL")
             # Also trigger a one-time refresh if addresses haven't been backfilled yet
             addr_done = self.db.get_checkpoint("company_addresses", "ALL")

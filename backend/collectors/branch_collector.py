@@ -562,8 +562,9 @@ class BrokerWebBranchCollector(BaseBranchCollector):
         http = RateLimitedHttpClient(
             min_delay=float(ds.get("rate_limit_min_sec", 1.2)),
             max_delay=float(ds.get("rate_limit_max_sec", 2.4)),
-            max_retries=2,
-            timeout=int(ds.get("request_timeout_sec", 15)),
+            max_retries=1,
+            backoff_seconds=(2,),
+            timeout=min(12, int(ds.get("request_timeout_sec", 12))),
         )
         self.client = SysjustBrokerClient(http=http)
         self._offices_map_cache: Optional[Dict[str, Dict[str, str]]] = None
