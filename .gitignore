@@ -18,6 +18,7 @@ build/
 *.sqlite3
 *.db-journal
 *.db-wal
+*.db-shm
 config.yaml
 .env
 .env.*
@@ -26,8 +27,10 @@ config.yaml
 # Output & Runtime Artifacts
 output/*.json
 output/*.png
+output/charts/
 backend/output/*.json
 backend/output/*.png
+paul/output/
 logs/
 *.log
 

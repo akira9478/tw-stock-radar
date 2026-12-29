@@ -1,0 +1,58 @@
+# =============================================================================
+# Paul Right-Side Momentum Picker 設定檔範本 (paul/config.example.yaml)
+# 請複製為 paul/config.yaml，或直接執行：python paul/cli.py config
+# 嚴禁將含真實推播金鑰的 paul/config.yaml 提交至版控！
+# 支援環境變數覆蓋：PAUL_TG_BOT_TOKEN / PAUL_TG_CHAT_ID / PAUL_DISCORD_WEBHOOK
+# =============================================================================
+
+app:
+  version: "1.0.0"
+  timezone: "Asia/Taipei"
+  # 唯讀掛載既有 tw-stock-radar 的 SQLite（絕不寫入改動原資料庫）
+  radar_db_path: "../output/tw_stock_radar.db"
+  # Paul 獨立資料與圖卡輸出目錄（月營收、櫃買指數、美股歷史與推播圖卡）
+  paul_db_path: "./output/paul.db"
+  output_dir: "./output"
+  log_level: "INFO"
+
+tw_picker:
+  enabled: true
+  # 基本流動性與價格門檻
+  min_avg_turnover_twd: 150000000   # 5 日均成交額 >= 1.5 億（緊盯大錢）
+  min_price: 15.0
+  # 三大右側動能門檻
+  weekly_surge_pct: 20.0            # 週 K 漲幅 >= 20% 飆股門檻（《飆股操盤指南》）
+  monthly_surge_pct: 20.0           # 月 K 首根中長紅突破 >= 20%
+  new_high_lookback_days: 240       # 創至少近 240 日（1年，資料庫有幾年就比到幾年）新高
+  pullback_prior_week_pct: 12.0     # 拉回承接軌：近 2 週曾週漲 >= 12% 且本週拉回 5MA/10MA 附近
+  pullback_tolerance_pct: 0.035     # 距 5MA 或 10MA <= 3.5% 且未破慣性
+  # 營收加速門檻（單月 YoY >= 15% 且 單月 YoY > 累計 YoY）
+  revenue_accel_min_yoy_pct: 15.0
+  # 單筆硬停損參考（僅標示在圖卡價位欄，不做模擬倉）
+  hard_stop_pct: 0.12
+  # 卡片顯示筆數上限
+  top_turnover_count: 20
+  top_inst_count: 10
+  max_picks_on_card: 15
+
+us_picker:
+  enabled: true
+  # 週 K 強勢突破門檻（美股大型權值與主流股週漲 >= 15% 或 20%）
+  weekly_surge_pct: 15.0
+  strong_weekly_pct: 20.0
+  top_turnover_count: 20
+  max_breakouts_on_card: 12
+  # 選填：額外想追蹤的美股代號（會併入內建 ~100 檔主流池）
+  extra_symbols: []
+
+notifier:
+  enabled: false
+  # 若留空但想直接沿用 backend/config.yaml 的推播通道，可設 true
+  inherit_backend_channels: false
+  telegram:
+    enabled: false
+    bot_token: ""                   # 環境變數 PAUL_TG_BOT_TOKEN
+    chat_id: ""                     # 環境變數 PAUL_TG_CHAT_ID
+  discord:
+    enabled: false
+    webhook_url: ""                 # 環境變數 PAUL_DISCORD_WEBHOOK
