@@ -282,7 +282,12 @@ def _extract_zco0_params(href: str) -> Tuple[str, str]:
 
 
 def parse_zco_html(html: str) -> Dict[str, Any]:
-    """Parse Sysjust `zco.djhtm` HTML into structured top-15 buy/sell branch rows & summary totals."""
+    """Parse Sysjust `zco.djhtm` HTML into structured top-15 buy/sell branch rows & summary totals.
+
+    Handles BOTH Sysjust table variants:
+    - Variant A: Single 10-column dual-side rows ([0..4] Buy | [5..9] Sell)
+    - Variant B: Two separate 5-column tables/sections (headed by 買超券商 / 賣超券商)
+    """
     parser = _ZcoTableParser()
     parser.feed(html)
 
@@ -292,19 +297,88 @@ def parse_zco_html(html: str) -> Dict[str, Any]:
     seen_sell: set[str] = set()
     total_buy_net_lots: Optional[int] = None
     total_sell_net_lots: Optional[int] = None
+    current_side: str = ""
 
     def _is_branch_name(name: str) -> bool:
         if not name or len(name) > 24:
             return False
-        bad = ("買超券商", "賣超券商", "合計", "買進", "賣出", "差額", "佔成交", "主力", "日期", "序號")
+        bad = (
+            "買超券商",
+            "賣超券商",
+            "合計",
+            "買進",
+            "賣出",
+            "差額",
+            "佔成交",
+            "主力",
+            "日期",
+            "序號",
+            "券商名稱",
+            "資料期間",
+            "單位",
+        )
         if any(b in name for b in bad):
             return False
-        # Must contain at least one Chinese char or letter
         return bool(re.search(r"[\u4e00-\u9fffA-Za-z]", name))
+
+    def _append_row(
+        side: str,
+        name: str,
+        href: str,
+        b_lots: int,
+        s_lots: int,
+        net_val: Optional[int],
+    ) -> None:
+        if not _is_branch_name(name) or (b_lots <= 0 and s_lots <= 0):
+            return
+        nv = net_val if net_val is not None else (b_lots - s_lots)
+        if side == "SELL" and nv > 0 and s_lots > b_lots:
+            nv = -nv
+        bhid, bcode = _extract_zco0_params(href)
+        if side == "BUY":
+            if name in seen_buy:
+                return
+            seen_buy.add(name)
+            buy_rows.append(
+                RawBranchRow(
+                    side="BUY",
+                    branch_name=name,
+                    branch_id=bcode or bhid,
+                    bhid=bhid,
+                    b_code=bcode,
+                    buy_lots=max(0, b_lots),
+                    sell_lots=max(0, s_lots),
+                    net_lots=nv,
+                )
+            )
+        elif side == "SELL":
+            if name in seen_sell:
+                return
+            seen_sell.add(name)
+            sell_rows.append(
+                RawBranchRow(
+                    side="SELL",
+                    branch_name=name,
+                    branch_id=bcode or bhid,
+                    bhid=bhid,
+                    b_code=bcode,
+                    buy_lots=max(0, b_lots),
+                    sell_lots=max(0, s_lots),
+                    net_lots=nv,
+                )
+            )
 
     for cells in parser.rows:
         texts = [c[0] for c in cells]
         joined = " ".join(texts)
+
+        # Track section header for 5-column separate-table variant
+        if "買超券商" in joined and "賣超券商" not in joined:
+            current_side = "BUY"
+            continue
+        if "賣超券商" in joined and "買超券商" not in joined:
+            current_side = "SELL"
+            continue
 
         # Capture summary row ("合計買超張數" / "合計賣超張數") if present
         if "合計買超" in joined or "合計賣超" in joined:
@@ -319,55 +393,31 @@ def parse_zco_html(html: str) -> Dict[str, Any]:
                         total_sell_net_lots = abs(v)
             continue
 
-        # Standard 10-column dual table:
-        # [0]BuyName [1]Buy [2]Sell [3]Net [4]Pct | [5]SellName [6]Buy [7]Sell [8]Net [9]Pct
+        # Variant A: 10-column dual table
         if len(cells) >= 10:
             left_name, left_href = cells[0]
             lb = _parse_int_lots(cells[1][0])
             ls = _parse_int_lots(cells[2][0])
             ln = _parse_int_lots(cells[3][0])
-            if _is_branch_name(left_name) and lb is not None and ls is not None:
-                net_v = ln if ln is not None else (lb - ls)
-                if left_name not in seen_buy and (lb > 0 or ls > 0):
-                    bhid, bcode = _extract_zco0_params(left_href)
-                    seen_buy.add(left_name)
-                    buy_rows.append(
-                        RawBranchRow(
-                            side="BUY",
-                            branch_name=left_name,
-                            branch_id=bcode or bhid,
-                            bhid=bhid,
-                            b_code=bcode,
-                            buy_lots=max(0, lb),
-                            sell_lots=max(0, ls),
-                            net_lots=net_v,
-                        )
-                    )
+            if lb is not None and ls is not None:
+                _append_row("BUY", left_name, left_href, lb, ls, ln)
 
             right_name, right_href = cells[5]
             rb = _parse_int_lots(cells[6][0])
             rs = _parse_int_lots(cells[7][0])
             rn = _parse_int_lots(cells[8][0])
-            if _is_branch_name(right_name) and rb is not None and rs is not None:
-                net_v = rn if rn is not None else (rb - rs)
-                # Normalize sell-side net to negative if table displayed positive magnitude
-                if net_v > 0 and rs > rb:
-                    net_v = -net_v
-                if right_name not in seen_sell and (rb > 0 or rs > 0):
-                    bhid, bcode = _extract_zco0_params(right_href)
-                    seen_sell.add(right_name)
-                    sell_rows.append(
-                        RawBranchRow(
-                            side="SELL",
-                            branch_name=right_name,
-                            branch_id=bcode or bhid,
-                            bhid=bhid,
-                            b_code=bcode,
-                            buy_lots=max(0, rb),
-                            sell_lots=max(0, rs),
-                            net_lots=net_v,
-                        )
-                    )
+            if rb is not None and rs is not None:
+                _append_row("SELL", right_name, right_href, rb, rs, rn)
+            continue
+
+        # Variant B: 5-column separate buy/sell table rows
+        if 4 <= len(cells) <= 6 and current_side in ("BUY", "SELL"):
+            bname, bhref = cells[0]
+            b_lots = _parse_int_lots(cells[1][0])
+            s_lots = _parse_int_lots(cells[2][0])
+            n_lots = _parse_int_lots(cells[3][0])
+            if b_lots is not None and s_lots is not None:
+                _append_row(current_side, bname, bhref, b_lots, s_lots, n_lots)
 
     if total_buy_net_lots is None:
         total_buy_net_lots = sum(max(0, r.net_lots) for r in buy_rows)
@@ -526,6 +576,17 @@ def _infer_branch_location(
     return "", ""
 
 
+_BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/128.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+}
+
+
 class SysjustBrokerClient:
     """Multi-mirror polite HTTP client for public Sysjust `zco.djhtm` & `zco0.djhtm` pages."""
 
@@ -539,6 +600,7 @@ class SysjustBrokerClient:
         )
         self.mirrors = list(mirrors or DEFAULT_SYSJUST_MIRRORS)
         self._active_mirror_idx = 0
+        self.last_errors: List[str] = []
 
     def _ordered_mirrors(self) -> List[str]:
         if not self.mirrors:
@@ -550,13 +612,19 @@ class SysjustBrokerClient:
         self, symbol: str, start_date: str, end_date: str
     ) -> Optional[Dict[str, Any]]:
         """Fetch top-15 buy/sell broker branch table for [start_date, end_date]."""
-        # Sysjust zco.djhtm accepts e=<start>&f=<end> (and handles either order; standard is e=start, f=end)
+        self.last_errors = []
         params = {"a": symbol, "e": start_date, "f": end_date}
         for base in self._ordered_mirrors():
             url = f"{base.rstrip('/')}/z/zc/zco/zco.djhtm"
+            headers = dict(_BROWSER_HEADERS)
+            headers["Referer"] = f"{base.rstrip('/')}/z/zc/zco/zco_{symbol}.djhtm"
             try:
-                html = self.http.get_text(url, params=params, encoding="cp950")
-                if not html or ("買超券商" not in html and "賣超券商" not in html):
+                html = self.http.get_text(url, params=params, headers=headers, encoding="cp950")
+                if not html:
+                    self.last_errors.append(f"{base}: empty HTML")
+                    continue
+                if "買超券商" not in html and "賣超券商" not in html:
+                    self.last_errors.append(f"{base}: no broker table header (len={len(html)})")
                     continue
                 parsed = parse_zco_html(html)
                 if parsed["buy_rows"] or parsed["sell_rows"]:
@@ -564,9 +632,13 @@ class SysjustBrokerClient:
                         self._active_mirror_idx = self.mirrors.index(base)
                     parsed["mirror"] = base
                     return parsed
+                self.last_errors.append(f"{base}: table header found but 0 rows for {start_date}~{end_date}")
             except Exception as exc:
-                logger.debug("Sysjust mirror %s failed for %s (%s~%s): %s", base, symbol, start_date, end_date, exc)
+                self.last_errors.append(f"{base}: {exc}")
+                logger.warning("Sysjust mirror %s failed for %s (%s~%s): %s", base, symbol, start_date, end_date, exc)
                 continue
+        if self.last_errors:
+            logger.warning("All Sysjust mirrors returned no rows for %s (%s~%s): %s", symbol, start_date, end_date, "; ".join(self.last_errors[:3]))
         return None
 
     def fetch_zco0_branch_history(
@@ -575,14 +647,15 @@ class SysjustBrokerClient:
         """Fetch single-branch daily trading history on `symbol` via `zco0.djhtm`."""
         if not b_code and not bhid:
             return []
-        # Sysjust zco0.djhtm?a={symbol}&b={b_code}&BHID={bhid}&C=1 (or D=1 for ~60-120 days)
         params: Dict[str, Any] = {"a": symbol, "b": b_code or bhid}
         if bhid:
             params["BHID"] = bhid
         for base in self._ordered_mirrors():
             url = f"{base.rstrip('/')}/z/zc/zco/zco0.djhtm"
+            headers = dict(_BROWSER_HEADERS)
+            headers["Referer"] = f"{base.rstrip('/')}/z/zc/zco/zco_{symbol}.djhtm"
             try:
-                html = self.http.get_text(url, params=params, encoding="cp950")
+                html = self.http.get_text(url, params=params, headers=headers, encoding="cp950")
                 if not html:
                     continue
                 rows = parse_zco0_history_html(html)

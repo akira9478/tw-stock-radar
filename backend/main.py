@@ -111,6 +111,13 @@ def run_test_branch_pipeline(
             logging.debug("Geo metadata prep skipped in test-branch: %s", exc)
         t_date = trade_date or db.get_latest_trade_date() or dt.date.today().isoformat()
         bar = db.get_price_bar(sym, t_date)
+        if not bar:
+            hist_df = db.get_symbol_history_df(sym, end_date=t_date, limit=1)
+            if not hist_df.empty:
+                last_r = hist_df.iloc[-1]
+                bar = last_r.to_dict()
+                if not trade_date:
+                    t_date = str(last_r["trade_date"])
         collector = BrokerWebBranchCollector(cfg=cfg, db=db)
 
     total_vol = int(bar["volume"]) if bar else 10_000_000

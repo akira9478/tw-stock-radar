@@ -110,9 +110,10 @@ class RateLimitedHttpClient:
         params: Optional[Dict[str, Any]] = None,
         headers: Optional[Dict[str, str]] = None,
         timeout: Optional[int] = None,
+        encoding: Optional[str] = None,
     ) -> str:
-        """Perform HTTP GET returning decoded text/CSV with rate limiting & exponential backoff."""
-        req_headers = {"Accept": "text/csv, text/plain, */*"}
+        """Perform HTTP GET returning decoded text/HTML/CSV with rate limiting & exponential backoff."""
+        req_headers = {"Accept": "text/html, text/csv, text/plain, */*"}
         if headers:
             req_headers.update(headers)
         req_timeout = int(timeout) if timeout is not None else self.timeout
@@ -145,12 +146,19 @@ class RateLimitedHttpClient:
 
                 resp.raise_for_status()
                 raw = resp.content
-                for enc in ("utf-8-sig", "utf-8", "cp950", "big5"):
+                enc_order = (
+                    (encoding, "cp950", "big5", "utf-8-sig", "utf-8")
+                    if encoding
+                    else ("utf-8-sig", "utf-8", "cp950", "big5")
+                )
+                for enc in enc_order:
+                    if not enc:
+                        continue
                     try:
                         return raw.decode(enc)
                     except UnicodeDecodeError:
                         continue
-                return raw.decode("utf-8", errors="replace")
+                return raw.decode(encoding or "utf-8", errors="replace")
             except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as exc:
                 last_error = exc
                 if attempt < self.max_retries:
