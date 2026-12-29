@@ -23,6 +23,7 @@ import datetime as dt
 import hashlib
 import logging
 import math
+import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from database import RadarDatabase
@@ -34,6 +35,30 @@ TWSE_INDUSTRY_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"
 TPEX_INDUSTRY_URL = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O"
 TWSE_BFI82U_URL = "https://www.twse.com.tw/rwd/zh/fund/BFI82U"
 TWSE_MARGIN_MS_URL = "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN"
+TWSE_BROKER_HQ_URL = "https://www.twse.com.tw/rwd/zh/brokerService/brokerList"
+TWSE_BROKER_BRANCH_URL = "https://www.twse.com.tw/rwd/zh/brokerService/brokerBranchList"
+
+_TW_ADDR_RE = re.compile(
+    r"(?P<city>(?:臺|台)(?:北|中|南|東)|新北|桃園|新竹|苗栗|彰化|南投|雲林|嘉義|屏東|宜蘭|花蓮|澎湖|金門|連江|基隆)(?:市|縣)"
+    r"\s*(?P<dist>[\u4e00-\u9fff]{1,3}(?:區|鄉|鎮|市))?"
+)
+
+
+def parse_tw_city_district(address: str) -> Tuple[str, str]:
+    """Extract normalized (city, district) from a Taiwan postal address (normalizes 臺 -> 台)."""
+    raw = str(address or "").strip().replace("臺", "台")
+    if not raw:
+        return "", ""
+    m = _TW_ADDR_RE.search(raw)
+    if not m:
+        return "", ""
+    city = m.group("city")
+    # Preserve 市/縣 distinction cleanly by matching original suffix
+    full_span = m.group(0)
+    city_suffix = "市" if f"{city}市" in full_span else ("縣" if f"{city}縣" in full_span else "")
+    city_full = f"{city}{city_suffix}" if city_suffix else city
+    dist = str(m.group("dist") or "").strip()
+    return city_full, dist
 
 # Official Taiwan Securities Industry Code -> Standard Name
 TW_INDUSTRY_CODE_MAP: Dict[str, str] = {
@@ -136,11 +161,13 @@ class IndustryAndFlowsCollector:
         self.progress_cb = progress_cb
 
     def sync_industries(self, force: bool = False) -> Dict[str, int]:
-        """Sync TWSE + TPEx industry classifications once every 7 days."""
+        """Sync TWSE + TPEx industry classifications & company registered addresses once every 7 days."""
         today = dt.date.today()
         if not force:
             last_str = self.db.get_checkpoint("industry_meta", "ALL")
-            if last_str:
+            # Also trigger a one-time refresh if addresses haven't been backfilled yet
+            addr_done = self.db.get_checkpoint("company_addresses", "ALL")
+            if last_str and addr_done:
                 try:
                     last_d = dt.date.fromisoformat(last_str)
                     if (today - last_d).days < 7:
@@ -149,9 +176,10 @@ class IndustryAndFlowsCollector:
                     pass
 
         if self.progress_cb:
-            self.progress_cb("industry", 22, "同步上市櫃官方產業別分類（解鎖電子曝險與產業點火）...")
+            self.progress_cb("industry", 22, "同步上市櫃官方產業別與公司登記地（解鎖電子曝險、產業點火與地緣分點）...")
 
         updates: List[Tuple[str, str, int, str]] = []
+        addr_updates: List[Tuple[str, str, str, str]] = []
 
         # 1. TWSE listed companies
         try:
@@ -165,6 +193,10 @@ class IndustryAndFlowsCollector:
                     code, name, is_elec = _normalize_industry(raw_ind)
                     if name:
                         updates.append((code, name, is_elec, sym))
+                raw_addr = str(row.get("住址") or row.get("公司地址") or row.get("Address") or "").strip()
+                if sym and raw_addr:
+                    city, dist = parse_tw_city_district(raw_addr)
+                    addr_updates.append((raw_addr, city, dist, sym))
         except Exception as exc:
             logger.warning("TWSE industry sync failed (non-fatal): %s", exc)
 
@@ -180,13 +212,80 @@ class IndustryAndFlowsCollector:
                     code, name, is_elec = _normalize_industry(raw_ind)
                     if name:
                         updates.append((code, name, is_elec, sym))
+                raw_addr = str(
+                    row.get("Address")
+                    or row.get("CompanyAddress")
+                    or row.get("住址")
+                    or row.get("公司地址")
+                    or ""
+                ).strip()
+                if sym and raw_addr:
+                    city, dist = parse_tw_city_district(raw_addr)
+                    addr_updates.append((raw_addr, city, dist, sym))
         except Exception as exc:
             logger.warning("TPEx industry sync failed (non-fatal): %s", exc)
 
         written = self.db.update_stock_industries(updates)
+        addr_written = self.db.update_stock_addresses(addr_updates)
         if written > 0:
             self.db.set_checkpoint("industry_meta", "ALL", today.isoformat(), source="twse_tpex")
             logger.info("Updated industry classification for %d stocks", written)
+        if addr_written > 0:
+            self.db.set_checkpoint("company_addresses", "ALL", today.isoformat(), source="twse_tpex")
+            logger.info("Updated company addresses for %d stocks", addr_written)
+        return {"updated": written, "addresses_updated": addr_written, "skipped": 0}
+
+    def sync_broker_offices(self, force: bool = False) -> Dict[str, int]:
+        """Sync official TWSE broker HQ & branch office addresses once every 30 days for geo-broker detection."""
+        today = dt.date.today()
+        if not force and self.db.get_broker_offices_count() > 0:
+            last_str = self.db.get_checkpoint("broker_offices", "ALL")
+            if last_str:
+                try:
+                    last_d = dt.date.fromisoformat(last_str)
+                    if (today - last_d).days < 30:
+                        return {"updated": 0, "skipped": 1}
+                except ValueError:
+                    pass
+
+        now_ts = dt.datetime.now().isoformat(timespec="seconds")
+        office_rows: List[Tuple[str, str, str, str, str, str, str]] = []
+
+        def _parse_broker_payload(payload: Any) -> None:
+            if not isinstance(payload, dict):
+                return
+            fields = [str(f).strip() for f in (payload.get("fields") or [])]
+            data = payload.get("data") or []
+            if not isinstance(data, list):
+                return
+            id_idx = next((i for i, f in enumerate(fields) if "代號" in f), 0)
+            name_idx = next((i for i, f in enumerate(fields) if "名稱" in f or "券商" in f), 1)
+            addr_idx = next((i for i, f in enumerate(fields) if "地址" in f or "住址" in f), 3)
+            for row in data:
+                if not isinstance(row, list) or len(row) <= max(id_idx, name_idx, addr_idx):
+                    continue
+                bid = str(row[id_idx] or "").strip()
+                bname = str(row[name_idx] or "").strip()
+                addr = str(row[addr_idx] or "").strip()
+                if not bname or not addr:
+                    continue
+                city, dist = parse_tw_city_district(addr)
+                if not city:
+                    continue
+                bkey = f"{bid}:{bname}" if bid else bname
+                office_rows.append((bkey, bid, bname, addr, city, dist, now_ts))
+
+        for url in (TWSE_BROKER_HQ_URL, TWSE_BROKER_BRANCH_URL):
+            try:
+                payload = self.http.get_json(url, params={"response": "json"})
+                _parse_broker_payload(payload)
+            except Exception as exc:
+                logger.debug("TWSE broker office list fetch skipped (%s): %s", url, exc)
+
+        written = self.db.upsert_broker_offices(office_rows)
+        if written > 0:
+            self.db.set_checkpoint("broker_offices", "ALL", today.isoformat(), source="twse")
+            logger.info("Synced %d TWSE broker office locations for geo matching", written)
         return {"updated": written, "skipped": 0}
 
     def sync_market_daily_flows(

@@ -65,11 +65,12 @@ class StrategyRunner:
         cfg: Dict[str, Any],
         branch_collector: Optional[BaseBranchCollector] = None,
         demo: bool = False,
+        db: Optional[RadarDatabase] = None,
     ) -> None:
         self.cfg = cfg
         self.demo = demo
         self.global_filter = GlobalFilter(cfg)
-        self.branch_collector = branch_collector or build_branch_collector(cfg, demo=demo)
+        self.branch_collector = branch_collector or build_branch_collector(cfg, demo=demo, db=db)
         self.max_branch_symbols = int(
             cfg.get("data_sources", {})
             .get("branch_collector", {})
@@ -327,6 +328,21 @@ class StrategyRunner:
                 )
                 chip_cache[signal.symbol] = chip
             signal.chip_analysis = chip.to_dict()
+
+            # Surface concise 5-pillar broker badges onto signal.warnings (never blocks unless configured)
+            bp = chip.branch_profile if isinstance(getattr(chip, "branch_profile", None), dict) else None
+            if bp:
+                r_info = bp.get("retail") or {}
+                if r_info.get("level") == "CAUTION_BUY" and "散戶接盤注意" not in signal.warnings:
+                    signal.warnings.append("散戶接盤注意")
+                elif r_info.get("level") == "WATCH_BUY" and "散戶指標現身" not in signal.warnings:
+                    signal.warnings.append("散戶指標現身")
+                nd_flagged = (bp.get("next_day") or {}).get("flagged") or []
+                if any(x.get("verdict") == "BEHAVIOR_CONFIRMED" for x in nd_flagged) and "隔日沖行為警示" not in signal.warnings:
+                    signal.warnings.append("隔日沖行為警示")
+                geo_info = bp.get("geo") or {}
+                if geo_info.get("buyers") and not geo_info.get("is_taipei_core") and "地緣分點買超" not in signal.warnings:
+                    signal.warnings.append("地緣分點買超")
 
             # Limit-up watch strategy:
             # - Without real/mock broker branch data, never emit a standalone SHORT row;

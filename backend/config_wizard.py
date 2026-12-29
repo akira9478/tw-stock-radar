@@ -200,14 +200,31 @@ def _edit_data_sources(cfg: Dict[str, Any]) -> None:
     fm["api_token"] = _ask_str("FinMind API Token（選填，免付費可留空）", str(fm.get("api_token", "")), secret=True)
 
     cur_prov = str(bc.get("provider", "exchange_real"))
-    console.print("[dim]分點來源說明：exchange_real=僅用證交所/櫃買+集保大戶(免費推薦)、finmind=FinMind付費分點、custom=自建HTTP端點[/dim]")
+    console.print(
+        "[dim]分點來源說明：\n"
+        "  broker_web    = 免費公開券商五維分點（1D/5D/20D 集中度、行為驗證隔日沖、當沖、地緣分點、散戶指標注意；建議排程 18:00 後）\n"
+        "  exchange_real = 僅用證交所/櫃買三大法人＋當沖＋集保大戶（最輕量）\n"
+        "  finmind       = FinMind 付費全分點 API\n"
+        "  custom        = 自建分點 HTTP 端點[/dim]"
+    )
     prov = Prompt.ask(
         "券商分點資料來源",
-        choices=["exchange_real", "finmind", "custom"],
-        default=cur_prov if cur_prov in ("exchange_real", "finmind", "custom") else "exchange_real",
+        choices=["broker_web", "exchange_real", "finmind", "custom"],
+        default=cur_prov if cur_prov in ("broker_web", "exchange_real", "finmind", "custom") else "exchange_real",
     )
     bc["provider"] = prov
-    if prov == "custom":
+    if prov == "broker_web":
+        bc["behavior_verify"] = Confirm.ask(
+            "啟用「本股近 60 日隔日倒貨率」行為驗證？（自動查前 3 大買超分點，並快取於 SQLite）",
+            default=bool(bc.get("behavior_verify", True)),
+        )
+        bc["behavior_top_n"] = _ask_int(
+            "每檔行為驗證前 N 大買超分點 (1~5)",
+            int(bc.get("behavior_top_n", 3)),
+            1,
+            5,
+        )
+    elif prov == "custom":
         bc["custom_endpoint"] = _ask_str("自建分點 HTTP API URL", str(bc.get("custom_endpoint", "")))
 
     nd_pct = _ask_int("隔日沖過熱警戒門檻 (%)", int(round(float(gf.get("max_next_day_trader_ratio", 0.15)) * 100)), 1, 80)

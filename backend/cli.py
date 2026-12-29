@@ -32,6 +32,7 @@ from main import (
     run_daily_pipeline,
     run_sync_history,
     run_sync_themes_pipeline,
+    run_test_branch_pipeline,
     setup_logging,
 )
 
@@ -270,6 +271,95 @@ def backtest(
                     f"[{pnl_col}]{pnl:+,.0f}[/{pnl_col}]",
                 )
             console.print(st_table)
+
+
+@app.command(name="test-branch")
+def test_branch(
+    symbol: str = typer.Argument(..., help="股票代號，例如 2330 或 3450"),
+    trade_date: Optional[str] = typer.Option(None, "--date", "-d", help="查詢日期 YYYY-MM-DD（預設為本地最新交易日）"),
+    demo: bool = typer.Option(False, "--demo", help="使用離線 Demo 資料預覽五維分點版面"),
+    config: Optional[Path] = typer.Option(None, "--config", "-c", help="自訂 config.yaml 路徑"),
+) -> None:
+    """實測單檔個股的「五維免費券商分點分析」（隔日沖行為驗證 / 當沖 / 波段主力 / 地緣 / 散戶注意）。"""
+    cfg = load_config(config)
+    setup_logging(cfg.get("app", {}).get("log_level", "INFO"), json_progress=False)
+    res = run_test_branch_pipeline(cfg=cfg, symbol=symbol, trade_date=trade_date, demo=demo)
+    chip = res.get("chip_analysis") or {}
+    bp = chip.get("branch_profile")
+
+    console.print(
+        Panel.fit(
+            f"[bold cyan]{res['symbol']} {res['name']}[/bold cyan]  ({res['trade_date']})\n"
+            f"收盤：{res['close_price']:.2f} ({res['change_pct']:+.2f}%) | 成交量：{res['volume_lots']:,} 張\n"
+            f"籌碼來源：[bold]{chip.get('data_source', 'exchange_real')}[/bold] | 燈號：[bold]{chip.get('status', 'UNKNOWN')}[/bold]\n"
+            f"總評：{chip.get('note', '')}",
+            border_style="cyan",
+        )
+    )
+
+    if not bp:
+        console.print("[yellow]未取得公開分點表（可能盤後尚未公布或網路受限；台股券商分點表通常約 17:30 後更新）。[/yellow]")
+        return
+
+    tbl = Table(title="五維券商分點健檢結果", show_lines=True)
+    tbl.add_column("維度", style="bold cyan", width=16)
+    tbl.add_column("判讀與明細")
+
+    # 1. Next-day
+    nd = bp.get("next_day") or {}
+    nd_lines = [f"隔日沖淨買佔比：{float(nd.get('ratio', 0.0))*100:.1f}%（合計 +{int(nd.get('net_lots', 0)):,} 張）"]
+    for item in nd.get("flagged", []):
+        nd_lines.append(f"  • {item['branch_name']} (+{item['net_lots']:,}張) — {item['tag']}")
+    for ex in nd.get("exonerated", []):
+        nd_lines.append(f"  ✓ {ex['branch_name']} (+{ex['net_lots']:,}張) — {ex['note']}")
+    tbl.add_row("1. 隔日沖分點", "\n".join(nd_lines))
+
+    # 2. Intraday
+    dt_r = chip.get("day_trade_ratio")
+    dt_txt = f"官方個股當沖比：{float(dt_r)*100:.1f}%" if dt_r is not None else "官方個股當沖比：無資料"
+    intra_lines = [dt_txt]
+    for item in (bp.get("intraday") or {}).get("active_branches", []):
+        intra_lines.append(
+            f"  • {item['branch_name']}：買 {item['buy_lots']:,} / 賣 {item['sell_lots']:,}（沖轉率 {item['round_trip_pct']:.0f}%）"
+        )
+    tbl.add_row("2. 當沖分點", "\n".join(intra_lines))
+
+    # 3. Swing main force
+    sw = bp.get("swing_main") or {}
+    c1 = sw.get("concentration_1d")
+    c5 = sw.get("concentration_5d")
+    c20 = sw.get("concentration_20d")
+    fmt_c = lambda v: f"{float(v)*100:+.1f}%" if v is not None else "—"
+    sw_lines = [
+        f"主力趨勢：[bold]{sw.get('label', '—')}[/bold] | 集中度 1D {fmt_c(c1)} / 5D {fmt_c(c5)} / 20D {fmt_c(c20)}"
+    ]
+    for acc in sw.get("accumulators", []):
+        sw_lines.append(
+            f"  • {acc['branch_name']}：5D {acc.get('net_lots_5d') or 0:+,} / 20D {acc.get('net_lots_20d') or 0:+,} 張（買超純度 {acc.get('buy_purity_pct', 0):.0f}%）"
+        )
+    tbl.add_row("3. 波段主力", "\n".join(sw_lines))
+
+    # 4. Geo
+    geo = bp.get("geo") or {}
+    loc_txt = geo.get("company_location") or "尚未取得公司登記地址（請先執行一次 daily 同步）"
+    tp_note = "（雙北商業核心區，僅供參考）" if geo.get("is_taipei_core") else ""
+    geo_lines = [f"公司所在地：{loc_txt}{tp_note}"]
+    for gb in geo.get("buyers", []):
+        geo_lines.append(f"  ▲ 地緣買超：{gb['branch_name']}（{gb['location']}，{gb['window']} {gb['net_lots']:+,} 張）")
+    for gs in geo.get("sellers", []):
+        geo_lines.append(f"  ▼ 地緣賣超：{gs['branch_name']}（{gs['location']}，{gs['window']} {gs['net_lots']:+,} 張）")
+    if not geo.get("buyers") and not geo.get("sellers"):
+        geo_lines.append("  • 前 15 大無同區地緣分點上榜")
+    tbl.add_row("4. 地緣分點", "\n".join(geo_lines))
+
+    # 5. Retail
+    ret = bp.get("retail") or {}
+    r_lvl = str(ret.get("level", "NEUTRAL"))
+    r_col = "red" if r_lvl == "CAUTION_BUY" else ("yellow" if r_lvl == "WATCH_BUY" else ("green" if r_lvl == "WASH_OUT" else "dim"))
+    ret_lines = [f"[{r_col}]{ret.get('label', '中性')}[/{r_col}]：{ret.get('note', '')}"]
+    tbl.add_row("5. 散戶指標", "\n".join(ret_lines))
+
+    console.print(tbl)
 
 
 @app.command(name="config")

@@ -194,6 +194,46 @@ CREATE TABLE IF NOT EXISTS stock_themes (
     PRIMARY KEY (theme_name, symbol, source)
 );
 CREATE INDEX IF NOT EXISTS idx_stock_themes_symbol ON stock_themes(symbol);
+
+CREATE TABLE IF NOT EXISTS broker_offices (
+    branch_key TEXT PRIMARY KEY,
+    branch_id TEXT NOT NULL DEFAULT '',
+    branch_name TEXT NOT NULL,
+    address TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    district TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_broker_offices_name ON broker_offices(branch_name);
+
+CREATE TABLE IF NOT EXISTS broker_branch_trades (
+    symbol TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    window_days INTEGER NOT NULL DEFAULT 1,
+    side TEXT NOT NULL,
+    branch_id TEXT NOT NULL DEFAULT '',
+    branch_name TEXT NOT NULL,
+    buy_shares INTEGER NOT NULL DEFAULT 0,
+    sell_shares INTEGER NOT NULL DEFAULT 0,
+    net_shares INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'broker_web',
+    PRIMARY KEY (symbol, trade_date, window_days, side, branch_name)
+);
+CREATE INDEX IF NOT EXISTS idx_broker_trades_sym_date ON broker_branch_trades(symbol, trade_date);
+CREATE INDEX IF NOT EXISTS idx_broker_trades_sym_branch ON broker_branch_trades(symbol, branch_name, trade_date);
+
+CREATE TABLE IF NOT EXISTS broker_behavior_cache (
+    symbol TEXT NOT NULL,
+    branch_name TEXT NOT NULL,
+    as_of_date TEXT NOT NULL,
+    sample_days INTEGER NOT NULL DEFAULT 0,
+    buy_events INTEGER NOT NULL DEFAULT 0,
+    next_day_flips INTEGER NOT NULL DEFAULT 0,
+    flip_rate REAL NOT NULL DEFAULT 0.0,
+    buy_purity REAL NOT NULL DEFAULT 0.0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (symbol, branch_name, as_of_date)
+);
 """
 
 
@@ -253,6 +293,18 @@ class RadarDatabase:
             if "is_electronics" not in s_cols:
                 conn.execute(
                     "ALTER TABLE stocks ADD COLUMN is_electronics INTEGER NOT NULL DEFAULT 0"
+                )
+            if "company_address" not in s_cols:
+                conn.execute(
+                    "ALTER TABLE stocks ADD COLUMN company_address TEXT NOT NULL DEFAULT ''"
+                )
+            if "company_city" not in s_cols:
+                conn.execute(
+                    "ALTER TABLE stocks ADD COLUMN company_city TEXT NOT NULL DEFAULT ''"
+                )
+            if "company_district" not in s_cols:
+                conn.execute(
+                    "ALTER TABLE stocks ADD COLUMN company_district TEXT NOT NULL DEFAULT ''"
                 )
 
     # ------------------------------------------------------------------
@@ -736,6 +788,235 @@ class RadarDatabase:
                 rows,
             )
         return len(rows)
+
+    def update_stock_addresses(self, rows: List[Tuple[str, str, str, str]]) -> int:
+        """Update (company_address, company_city, company_district, symbol) on stocks table."""
+        if not rows:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                UPDATE stocks
+                SET company_address=?, company_city=?, company_district=?
+                WHERE symbol=?
+                """,
+                rows,
+            )
+        return len(rows)
+
+    def get_stock_location(self, symbol: str) -> Dict[str, str]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT company_address, company_city, company_district FROM stocks WHERE symbol=?",
+                (symbol,),
+            ).fetchone()
+            if not row:
+                return {"address": "", "city": "", "district": ""}
+            return {
+                "address": str(row["company_address"] or ""),
+                "city": str(row["company_city"] or ""),
+                "district": str(row["company_district"] or ""),
+            }
+
+    def get_period_volume(self, symbol: str, end_date: str, trading_days: int) -> int:
+        """Return summed share volume for `symbol` over the latest `trading_days` ending on `end_date`."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COALESCE(SUM(volume), 0) AS total_vol FROM (
+                    SELECT volume FROM daily_prices
+                    WHERE symbol=? AND trade_date <= ?
+                    ORDER BY trade_date DESC
+                    LIMIT ?
+                )
+                """,
+                (symbol, end_date, max(1, int(trading_days))),
+            ).fetchone()
+            return int(row["total_vol"] or 0) if row else 0
+
+    def get_recent_trade_dates_before(self, end_date: str, limit: int = 30) -> List[str]:
+        """Return trading dates <= end_date in ascending order."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT trade_date FROM daily_prices
+                WHERE trade_date <= ?
+                ORDER BY trade_date DESC
+                LIMIT ?
+                """,
+                (end_date, max(1, int(limit))),
+            ).fetchall()
+        dates = [str(r["trade_date"]) for r in rows]
+        dates.reverse()
+        return dates
+
+    # ------------------------------------------------------------------
+    # Broker Offices (Geo Matching) & Broker Branch Trades Cache
+    # ------------------------------------------------------------------
+    def upsert_broker_offices(
+        self, rows: Iterable[Tuple[str, str, str, str, str, str, str]]
+    ) -> int:
+        rows_list = list(rows)
+        if not rows_list:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO broker_offices (
+                    branch_key, branch_id, branch_name, address, city, district, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(branch_key) DO UPDATE SET
+                    branch_id=excluded.branch_id,
+                    branch_name=excluded.branch_name,
+                    address=excluded.address,
+                    city=excluded.city,
+                    district=excluded.district,
+                    updated_at=excluded.updated_at
+                """,
+                rows_list,
+            )
+        return len(rows_list)
+
+    def get_broker_offices_count(self) -> int:
+        with self.connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS c FROM broker_offices").fetchone()
+            return int(row["c"] or 0) if row else 0
+
+    def get_broker_offices_map(self) -> Dict[str, Dict[str, str]]:
+        """Return lookup keyed by normalized branch_name AND branch_id."""
+        out: Dict[str, Dict[str, str]] = {}
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT branch_id, branch_name, address, city, district FROM broker_offices"
+            ).fetchall()
+        for r in rows:
+            info = {
+                "branch_id": str(r["branch_id"] or ""),
+                "branch_name": str(r["branch_name"] or ""),
+                "address": str(r["address"] or ""),
+                "city": str(r["city"] or ""),
+                "district": str(r["district"] or ""),
+            }
+            bn = info["branch_name"].strip()
+            bid = info["branch_id"].strip()
+            if bn:
+                out[bn] = info
+                out[bn.replace("-", "").replace(" ", "")] = info
+            if bid:
+                out[bid] = info
+        return out
+
+    def upsert_broker_branch_trades(
+        self,
+        rows: Iterable[Tuple[str, str, int, str, str, str, int, int, int, str]],
+    ) -> int:
+        rows_list = list(rows)
+        if not rows_list:
+            return 0
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO broker_branch_trades (
+                    symbol, trade_date, window_days, side, branch_id, branch_name,
+                    buy_shares, sell_shares, net_shares, source
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol, trade_date, window_days, side, branch_name) DO UPDATE SET
+                    branch_id=excluded.branch_id,
+                    buy_shares=excluded.buy_shares,
+                    sell_shares=excluded.sell_shares,
+                    net_shares=excluded.net_shares,
+                    source=excluded.source
+                """,
+                rows_list,
+            )
+        return len(rows_list)
+
+    def get_recent_daily_branch_history(
+        self, symbol: str, branch_name: str, end_date: str, limit: int = 60
+    ) -> List[Dict[str, Any]]:
+        """Read locally accumulated 1D broker branch rows for behavior calculation."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT trade_date, buy_shares, sell_shares, net_shares
+                FROM broker_branch_trades
+                WHERE symbol=? AND branch_name=? AND window_days=1 AND trade_date <= ?
+                ORDER BY trade_date DESC
+                LIMIT ?
+                """,
+                (symbol, branch_name, end_date, max(1, int(limit))),
+            ).fetchall()
+        res = [dict(r) for r in rows]
+        res.reverse()
+        return res
+
+    def get_branch_behavior_cache(
+        self, symbol: str, branch_name: str, as_of_date: str, max_age_days: int = 5
+    ) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT as_of_date, sample_days, buy_events, next_day_flips, flip_rate, buy_purity
+                FROM broker_behavior_cache
+                WHERE symbol=? AND branch_name=? AND as_of_date <= ?
+                ORDER BY as_of_date DESC
+                LIMIT 1
+                """,
+                (symbol, branch_name, as_of_date),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            d_cached = dt.date.fromisoformat(str(row["as_of_date"]))
+            d_now = dt.date.fromisoformat(as_of_date)
+            if (d_now - d_cached).days > max_age_days:
+                return None
+        except ValueError:
+            return None
+        return dict(row)
+
+    def upsert_branch_behavior_cache(
+        self,
+        symbol: str,
+        branch_name: str,
+        as_of_date: str,
+        sample_days: int,
+        buy_events: int,
+        next_day_flips: int,
+        flip_rate: float,
+        buy_purity: float,
+    ) -> None:
+        now_ts = dt.datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO broker_behavior_cache (
+                    symbol, branch_name, as_of_date, sample_days, buy_events,
+                    next_day_flips, flip_rate, buy_purity, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol, branch_name, as_of_date) DO UPDATE SET
+                    sample_days=excluded.sample_days,
+                    buy_events=excluded.buy_events,
+                    next_day_flips=excluded.next_day_flips,
+                    flip_rate=excluded.flip_rate,
+                    buy_purity=excluded.buy_purity,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    symbol,
+                    branch_name,
+                    as_of_date,
+                    int(sample_days),
+                    int(buy_events),
+                    int(next_day_flips),
+                    round(float(flip_rate), 4),
+                    round(float(buy_purity), 4),
+                    now_ts,
+                ),
+            )
 
     def upsert_market_daily_flows(
         self, rows: List[Tuple[str, float, float, float]]

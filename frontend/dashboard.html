@@ -149,7 +149,8 @@
                     <div class="cfg-field">
                       <label for="cfg-branch-provider">籌碼與分點來源</label>
                       <select id="cfg-branch-provider">
-                        <option value="exchange_real">三大法人與當沖（預設）</option>
+                        <option value="broker_web">券商公開分點五維分析（免費）</option>
+                        <option value="exchange_real">三大法人與當沖（輕量預設）</option>
                         <option value="finmind">FinMind 券商分點</option>
                         <option value="custom">自訂分點網址</option>
                         <option value="mock">測試資料</option>
@@ -419,19 +420,27 @@
     </div>
   </div>
 
-  <!-- Poe Divination (擲筊) Modal -->
+  <!-- Poe Divination (擲筊) 3D Modal -->
   <div id="poe-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="poe-modal-title">
-    <div class="modal-box" style="max-width:440px;">
+    <div class="modal-box" style="max-width:520px;">
       <div class="modal-head">
         <strong id="poe-modal-title" style="font-size:0.92rem;">擲筊問盤勢</strong>
-        <button type="button" class="btn btn-ghost btn-sm" id="btn-close-poe">關閉</button>
+        <div style="display:flex;align-items:center;gap:0.35rem;">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-poe-mute" title="切換木筊音效">音效：開</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-close-poe">關閉</button>
+        </div>
       </div>
-      <div class="modal-body">
+      <div class="modal-body" style="padding-top:0.85rem;">
         <div class="poe-stage">
-          <div id="poe-blocks" class="poe-blocks" aria-hidden="true"></div>
+          <div id="poe-3d-canvas" class="poe-3d-stage" aria-label="3D 擲筊動畫視窗"></div>
+          <div class="poe-legend">
+            <span><i class="poe-dot-flat"></i>淺木平面（陽）</span>
+            <span><i class="poe-dot-round"></i>紅漆凸面（陰）</span>
+            <span style="color:var(--text-muted);">· 拖曳畫面可旋轉檢視</span>
+          </div>
           <div id="poe-verdict" class="poe-verdict">準備擲筊</div>
-          <div id="poe-desc" style="font-size:0.84rem;color:var(--text-secondary);max-width:34ch;"></div>
-          <div id="poe-streak" style="margin-top:0.65rem;font-size:0.77rem;color:var(--text-muted);" class="num"></div>
+          <div id="poe-desc" style="font-size:0.84rem;color:var(--text-secondary);max-width:38ch;"></div>
+          <div id="poe-streak" style="margin-top:0.55rem;font-size:0.77rem;color:var(--text-muted);" class="num"></div>
         </div>
       </div>
       <div class="modal-foot" style="justify-content:space-between;align-items:center;">
@@ -444,6 +453,7 @@
   <footer>TW-Stock-Radar</footer>
 
   <script src="assets/app.js"></script>
+  <script src="assets/poe3d.js"></script>
   <script src="assets/dashboard.js"></script>
 </body>
 </html>

@@ -144,28 +144,27 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Poe Divination (擲筊) Widget
+  // Poe Divination (擲筊) 3D Widget (Three.js with automatic offline SVG fallback)
   // ---------------------------------------------------------------------------
-  function poeSvg(face) {
-    // face: "flat" (陽/平) or "round" (陰/凸)
+  function poeSvgFallback(face) {
     if (face === "flat") {
       return (
-        '<svg class="poe-block" viewBox="0 0 80 80">' +
-          '<path d="M22 14 C48 16, 62 34, 58 56 C55 66, 40 72, 26 66 C38 52, 38 30, 22 14 Z" fill="#fef2f2" stroke="#b91c1c" stroke-width="3"/>' +
-          '<text x="41" y="45" text-anchor="middle" font-size="11" font-weight="700" fill="#b91c1c">平</text>' +
+        '<svg style="width:74px;height:74px;" viewBox="0 0 80 80">' +
+          '<path d="M22 14 C48 16, 62 34, 58 56 C55 66, 40 72, 26 66 C38 52, 38 30, 22 14 Z" fill="#f3dfc1" stroke="#b91c1c" stroke-width="3"/>' +
+          '<text x="41" y="45" text-anchor="middle" font-size="11" font-weight="700" fill="#7f1d1d">平</text>' +
         '</svg>'
       );
     }
     return (
-      '<svg class="poe-block" viewBox="0 0 80 80">' +
-        '<path d="M58 14 C32 16, 18 34, 22 56 C25 66, 40 72, 54 66 C42 52, 42 30, 58 14 Z" fill="#b91c1c" stroke="#7f1d1d" stroke-width="3"/>' +
+      '<svg style="width:74px;height:74px;" viewBox="0 0 80 80">' +
+        '<path d="M58 14 C32 16, 18 34, 22 56 C25 66, 40 72, 54 66 C42 52, 42 30, 58 14 Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="3"/>' +
         '<text x="39" y="45" text-anchor="middle" font-size="11" font-weight="700" fill="#fef2f2">凸</text>' +
       '</svg>'
     );
   }
 
   function performPoeToss(pick) {
-    const blocksEl = document.getElementById("poe-blocks");
+    const stageEl = document.getElementById("poe-3d-canvas");
     const verdictEl = document.getElementById("poe-verdict");
     const descEl = document.getElementById("poe-desc");
     const streakEl = document.getElementById("poe-streak");
@@ -173,49 +172,59 @@
     const f1 = Math.random() < 0.5 ? "flat" : "round";
     const f2 = Math.random() < 0.5 ? "flat" : "round";
 
-    blocksEl.classList.remove("tossing");
-    void blocksEl.offsetWidth;
-    blocksEl.innerHTML = poeSvg(f1) + poeSvg(f2);
-    blocksEl.classList.add("tossing");
-
     let label, cls, desc;
     if (f1 !== f2) {
       label = "聖筊";
       cls = "sheng";
-      desc = "一正一反，順勢參考，仍請嚴守停損與倉位紀律。";
+      desc = "一正一反（一陽一陰），順勢參考，仍請嚴守停損與倉位紀律。";
     } else if (f1 === "flat") {
       label = "笑筊";
       cls = "xiao";
-      desc = "兩面皆平，盤勢猶豫或訊號未明，可再觀望或縮小部位。";
+      desc = "兩面皆平（雙陽），盤勢猶豫或訊號未明，可再觀望或縮小部位。";
     } else {
       label = "陰筊";
       cls = "yin";
-      desc = "兩面皆凸，暫緩出手，保留現金看下一檔。";
+      desc = "兩面皆凸（雙陰），暫緩出手，保留現金看下一檔。";
     }
 
-    const key = pick.symbol + "_" + pick.direction;
-    const prev = poeHistory[key] || { streak: 0, count: 0 };
-    const nextStreak = cls === "sheng" ? prev.streak + 1 : 0;
-    poeHistory[key] = {
-      label: label,
-      cls: cls,
-      streak: nextStreak,
-      count: prev.count + 1
-    };
+    function applyResult() {
+      const key = pick.symbol + "_" + pick.direction;
+      const prev = poeHistory[key] || { streak: 0, count: 0 };
+      const nextStreak = cls === "sheng" ? prev.streak + 1 : 0;
+      poeHistory[key] = {
+        label: label,
+        cls: cls,
+        streak: nextStreak,
+        count: prev.count + 1
+      };
 
-    verdictEl.className = "poe-verdict " + cls;
-    verdictEl.textContent = label;
-    descEl.textContent = desc;
-    streakEl.textContent =
-      "本檔已擲 " + poeHistory[key].count + " 次" +
-      (nextStreak >= 2 ? " • 連續 " + nextStreak + " 聖筊" : "");
+      verdictEl.className = "poe-verdict " + cls;
+      verdictEl.textContent = label;
+      descEl.textContent = desc;
+      streakEl.textContent =
+        "本檔已擲 " + poeHistory[key].count + " 次" +
+        (nextStreak >= 2 ? " · 連續 " + nextStreak + " 聖筊" : "");
 
-    // Refresh inline row badge without collapsing row
-    const rowBadge = document.querySelector('[data-poe-badge="' + key + '"]');
-    if (rowBadge) {
-      rowBadge.textContent = label + (nextStreak >= 2 ? " x" + nextStreak : "");
-      rowBadge.className = "tag " + (cls === "sheng" ? "tag-long" : (cls === "xiao" ? "tag-warn" : ""));
-      rowBadge.classList.remove("hidden");
+      const rowBadge = document.querySelector('[data-poe-badge="' + key + '"]');
+      if (rowBadge) {
+        rowBadge.textContent = label + (nextStreak >= 2 ? " x" + nextStreak : "");
+        rowBadge.className = "tag " + (cls === "sheng" ? "tag-long" : (cls === "xiao" ? "tag-warn" : ""));
+        rowBadge.classList.remove("hidden");
+      }
+    }
+
+    if (window.RadarPoe3D && stageEl) {
+      verdictEl.className = "poe-verdict";
+      verdictEl.textContent = "擲筊中...";
+      descEl.textContent = "木筊拋起落定中，請稍候...";
+      window.RadarPoe3D.toss(stageEl, f1, f2, applyResult).catch(function () {
+        // Offline / WebGL unavailable fallback
+        stageEl.innerHTML = '<div style="display:flex;gap:1.5rem;align-items:center;">' + poeSvgFallback(f1) + poeSvgFallback(f2) + '</div>';
+        applyResult();
+      });
+    } else if (stageEl) {
+      stageEl.innerHTML = '<div style="display:flex;gap:1.5rem;align-items:center;">' + poeSvgFallback(f1) + poeSvgFallback(f2) + '</div>';
+      applyResult();
     }
   }
 
@@ -223,7 +232,7 @@
     activePoePick = pick;
     document.getElementById("poe-modal-title").textContent = "擲筊問盤勢 — " + pick.symbol + " " + pick.name;
     document.getElementById("poe-modal").classList.remove("hidden");
-    performPoeToss(pick);
+    requestAnimationFrame(function () { performPoeToss(pick); });
   }
 
   function closePoeModal() {
@@ -900,12 +909,80 @@
 
       const branchValHtml = hasBranchRatio
         ? '<div class="v num" style="color:' + (ndRatio >= 15 ? 'var(--danger)' : (ndRatio >= 9 ? 'var(--warn)' : 'var(--ok)')) + ';">' + ndRatio.toFixed(1) + '%</div>' +
-          '<div class="sub">' + (chip.data_source === "mock" ? "模擬分點" : "分點隔日沖佔比") + '</div>'
-        : '<div class="v" style="color:var(--text-muted);">未接入</div><div class="sub">需設定分點來源</div>';
+          '<div class="sub">' + (chip.data_source === "mock" ? "模擬五維分點" : (chip.data_source === "broker_web" ? "公開五維分點" : "分點隔日沖佔比")) + '</div>'
+        : '<div class="v" style="color:var(--text-muted);">未接入</div><div class="sub">可於設定切換公開五維分點</div>';
 
       const branchBarHtml = hasBranchRatio
         ? '<div class="chip-meter" title="紅線標示 15% 隔日沖警戒上限"><div class="chip-meter-fill" style="width:' + Math.min(100, (ndRatio / 30) * 100).toFixed(1) + '%;background:' + chipBarColor + ';"></div><div class="chip-meter-limit" style="left:50%;"></div></div>'
         : '';
+
+      // 5-Pillar Broker Branch Portrait (隔日沖行為 / 當沖分點 / 波段主力 / 地緣分點 / 散戶指標)
+      let branchPortraitHtml = "";
+      const bp = chip.branch_profile || null;
+      if (bp) {
+        const ndObj = bp.next_day || {};
+        const ndFlagged = Array.isArray(ndObj.flagged) ? ndObj.flagged : [];
+        const ndExon = Array.isArray(ndObj.exonerated) ? ndObj.exonerated : [];
+        const ndDetail = ndFlagged.length
+          ? ndFlagged.slice(0, 2).map(function (x) {
+              return escapeHtml(x.branch_name) + ' (+' + Number(x.net_lots || 0).toLocaleString() + '張 · ' + escapeHtml(x.tag || "") + ')';
+            }).join("<br>")
+          : (ndExon.length
+            ? escapeHtml(ndExon[0].branch_name + "：" + ndExon[0].note)
+            : "無高危隔日沖鎖單");
+
+        const intraList = Array.isArray((bp.intraday || {}).active_branches) ? bp.intraday.active_branches : [];
+        const intraDetail = intraList.length
+          ? intraList.slice(0, 2).map(function (x) {
+              return escapeHtml(x.branch_name) + ' <span class="num">(沖 ' + Number(x.matched_lots || 0).toLocaleString() + '張 / ' + Number(x.round_trip_pct || 0).toFixed(0) + '%)</span>';
+            }).join("<br>")
+          : "前 15 大無顯著高週轉當沖分點";
+
+        const swObj = bp.swing_main || {};
+        const fmtC = function (v) {
+          if (v === null || v === undefined) return "—";
+          const n = Number(v) * 100;
+          return '<span class="num ' + pnlClass(n) + '">' + (n >= 0 ? "+" : "") + n.toFixed(1) + '%</span>';
+        };
+        const accList = Array.isArray(swObj.accumulators) ? swObj.accumulators : [];
+        const accTxt = accList.length
+          ? accList.slice(0, 2).map(function (a) { return escapeHtml(a.branch_name); }).join("、")
+          : "無明顯跨期連買分點";
+        const swDetail =
+          '<strong>' + escapeHtml(swObj.label || "—") + '</strong>（1D ' + fmtC(swObj.concentration_1d) + ' / 5D ' + fmtC(swObj.concentration_5d) + ' / 20D ' + fmtC(swObj.concentration_20d) + '）<br>' +
+          '<span style="color:var(--text-muted);">連買主力：' + accTxt + '</span>';
+
+        const geoObj = bp.geo || {};
+        const gBuy = Array.isArray(geoObj.buyers) ? geoObj.buyers : [];
+        const gSell = Array.isArray(geoObj.sellers) ? geoObj.sellers : [];
+        const locPrefix = geoObj.company_location
+          ? escapeHtml(geoObj.company_location) + (geoObj.is_taipei_core ? "（雙北核心區）" : "")
+          : "未建檔";
+        const geoParts = [];
+        if (gBuy.length) geoParts.push('<span class="text-up">買：' + gBuy.slice(0, 2).map(function (g) { return escapeHtml(g.branch_name) + ' (' + (g.net_lots >= 0 ? '+' : '') + g.net_lots + '張)'; }).join("、") + '</span>');
+        if (gSell.length) geoParts.push('<span class="text-down">賣：' + gSell.slice(0, 2).map(function (g) { return escapeHtml(g.branch_name) + ' (' + g.net_lots + '張)'; }).join("、") + '</span>');
+        const geoDetail = '<span style="color:var(--text-muted);">' + locPrefix + '</span><br>' + (geoParts.length ? geoParts.join(" · ") : "前 15 大無同區地緣上榜");
+
+        const retObj = bp.retail || {};
+        const rLvl = String(retObj.level || "NEUTRAL");
+        const rBadgeCls = rLvl === "CAUTION_BUY" ? "tag-danger" : (rLvl === "WATCH_BUY" ? "tag-warn" : (rLvl === "WASH_OUT" ? "tag-ok" : ""));
+        const rIcon = rLvl === "CAUTION_BUY" ? "⚠ " : (rLvl === "WATCH_BUY" ? "● " : (rLvl === "WASH_OUT" ? "✓ " : ""));
+        const retDetail =
+          '<span class="tag ' + rBadgeCls + '" style="margin-bottom:0.2rem;">' + rIcon + escapeHtml(retObj.label || "中性") + '</span><br>' +
+          '<span style="color:var(--text-muted);">' + escapeHtml(retObj.note || "") + '</span>';
+
+        branchPortraitHtml =
+          '<div class="branch-portrait-box">' +
+            '<div class="branch-portrait-head">五維分點畫像（1D / 5D / 20D ＋ 本股行為驗證）</div>' +
+            '<div class="branch-portrait-grid">' +
+              '<div class="bp-cell"><div class="k">1. 隔日沖（行為驗證）</div><div class="v">' + ndDetail + '</div></div>' +
+              '<div class="bp-cell"><div class="k">2. 當沖分點</div><div class="v">' + intraDetail + '</div></div>' +
+              '<div class="bp-cell"><div class="k">3. 波段主力與集中度</div><div class="v">' + swDetail + '</div></div>' +
+              '<div class="bp-cell"><div class="k">4. 地緣分點</div><div class="v">' + geoDetail + '</div></div>' +
+              '<div class="bp-cell bp-cell-wide"><div class="k">5. 散戶指標注意（國泰-敦南等）</div><div class="v">' + retDetail + '</div></div>' +
+            '</div>' +
+          '</div>';
+      }
 
       const refs = pick.reference_levels || {};
       const chg = Number(pick.change_percent || 0);
@@ -1077,6 +1154,7 @@
                   '<div class="chip-item ' + (hasBranchRatio ? "" : "unconnected") + '"><div class="k">券商分點隔日沖</div>' + branchValHtml + '</div>' +
                 '</div>' +
                 branchBarHtml +
+                branchPortraitHtml +
               '</div>' +
               '<div class="ref-ladder">' +
                 '<div class="ref-cell"><div class="k">' + refLabels.k1 + '</div><div class="v num">' + Number(refs.breakout_level || 0).toFixed(2) + '</div></div>' +
@@ -1883,6 +1961,15 @@
     document.getElementById("btn-toss-again").addEventListener("click", function () {
       if (activePoePick) performPoeToss(activePoePick);
     });
+    const muteBtn = document.getElementById("btn-poe-mute");
+    if (muteBtn) {
+      muteBtn.addEventListener("click", function () {
+        if (!window.RadarPoe3D) return;
+        const nextMuted = !window.RadarPoe3D.isMuted();
+        window.RadarPoe3D.setMuted(nextMuted);
+        muteBtn.textContent = nextMuted ? "音效：關" : "音效：開";
+      });
+    }
 
     // Dropzone
     const dropzone = document.getElementById("json-dropzone");

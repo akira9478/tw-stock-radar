@@ -93,6 +93,21 @@ def _format_chip_brief(chip: Dict[str, Any]) -> tuple[str, str]:
     }.get(raw_status, TXT_SUB)
 
     parts: List[str] = []
+    bp = chip.get("branch_profile") if isinstance(chip.get("branch_profile"), dict) else None
+    if bp:
+        sw = bp.get("swing_main") or {}
+        c5 = sw.get("concentration_5d")
+        if c5 is not None:
+            parts.append(f"5D集中 {float(c5) * 100:+.1f}%")
+        ret = bp.get("retail") or {}
+        if ret.get("level") == "CAUTION_BUY":
+            parts.append("⚠散戶接盤")
+        elif ret.get("level") == "WASH_OUT":
+            parts.append("散戶洗出")
+        geo = bp.get("geo") or {}
+        if geo.get("buyers") and not geo.get("is_taipei_core"):
+            parts.append("地緣買")
+
     nd = chip.get("next_day_trader_ratio")
     if nd is not None:
         parts.append(f"隔日沖 {float(nd) * 100:.1f}%")

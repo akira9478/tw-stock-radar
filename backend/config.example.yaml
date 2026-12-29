@@ -32,7 +32,8 @@ data_sources:
     fallback_on_error: true
 
   # 券商分點與籌碼標示來源：
-  # "exchange_real" (預設：證交所真實三大法人＋當沖比標示，不造假)
+  # "broker_web"    (免費公開券商五維分點：1D/5D/20D 集中度、行為驗證隔日沖、當沖、地緣分點、散戶指標注意；建議排程設於 18:00 後)
+  # "exchange_real" (預設：證交所真實三大法人＋當沖比＋集保大戶，不造假)
   # "finmind"       (FinMind 真實券商分點，需贊助會員 Token)
   # "custom"        (自建分點 API URL)
   # "mock"          (僅供離線模擬測試)
@@ -40,6 +41,15 @@ data_sources:
     provider: "exchange_real"
     max_symbols_to_analyze: 50
     custom_endpoint: ""
+    # 以下參數於 provider: "broker_web" 時生效
+    windows: [1, 5, 20]             # 一次查 1D(當日) / 5D(近週) / 20D(近月)，也可加 240
+    behavior_verify: true           # 查前幾大買超分點在本股近 60 日真實隔日倒貨率（不死背名單）
+    behavior_top_n: 3               # 每檔針對前 N 大買超分點做行為驗證（SQLite 自動快取 5 天）
+    behavior_lookback_days: 60
+    # 下列名單皆可依個人看盤習慣增刪
+    next_day_branches: ["凱基-台北", "凱基-松山", "富邦-嘉義", "元大-土城永寧", "永豐金-松山", "群益金鼎-大安", "富邦-建國", "虎尾"]
+    short_swing_branches: ["美林", "摩根大通", "新加坡商瑞銀", "凱基-信義", "國票-敦北", "大昌"]
+    retail_branches: ["國泰-敦南", "國泰-綜合", "國泰-館前", "國泰", "新光", "永豐金-敦南", "永豐金", "玉山", "台新", "元大", "富邦"]
 
 # 全局過濾器（套用於所有策略）
 global_filters:

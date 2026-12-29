@@ -1,6 +1,8 @@
 """Broker branch & real chip analysis collectors using Strategy Pattern.
 
 Providers:
+- "broker_web": Free public Sysjust broker web 5-pillar analyzer (1D/5D/20D concentration, behavior-verified
+  next-day traders, intraday turnover branches, geo-proximity branches, and retail-hub 3-level alert).
 - "exchange_real" (default for real mode): Uses 100% real TWSE/TPEx institutional net flows & day-trade ratio;
   never fabricates fake broker branch percentages.
 - "finmind": Fetches real per-stock broker branch trades via FinMind `TaiwanStockTradingDailyReport`
@@ -19,18 +21,29 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from .broker_web_collector import (
+    DEFAULT_NEXT_DAY_BRANCHES,
+    DEFAULT_RETAIL_BRANCHES,
+    DEFAULT_SHORT_SWING_BRANCHES,
+    SysjustBrokerClient,
+    fetch_and_analyze_symbol_broker_web,
+)
+from .http_client import RateLimitedHttpClient
+
 logger = logging.getLogger(__name__)
 
 FINMIND_API_URL = "https://api.finmindtrade.com/api/v4/data"
 
 # Well-known Taiwan next-day trader ("隔日沖") broker branches
+# Note: 國泰-敦南 is classified under retail/digital account hubs (DEFAULT_RETAIL_BRANCHES), not next-day traders.
 KNOWN_NEXT_DAY_BRANCHES: Dict[str, str] = {
     "9268": "凱基-台北",
     "9216": "凱基-松山",
     "9658": "富邦-嘉義",
     "981E": "元大-土城永寧",
     "9A9Y": "永豐金-松山",
-    "8888": "國泰-敦南",
+    "918G": "群益金鼎-大安",
+    "9654": "富邦-建國",
 }
 
 NEXT_DAY_NAME_KEYWORDS = (
@@ -42,7 +55,9 @@ NEXT_DAY_NAME_KEYWORDS = (
     "富邦嘉義",
     "土城永寧",
     "永豐金-松山",
-    "國泰-敦南",
+    "群益金鼎-大安",
+    "富邦-建國",
+    "虎尾",
 )
 
 NORMAL_BRANCHES: List[tuple[str, str]] = [
@@ -99,6 +114,8 @@ class ChipAnalysisResult:
     tdcc_1000_plus_pct: Optional[float] = None
     tdcc_400_delta_pct: Optional[float] = None
     tdcc_1000_delta_pct: Optional[float] = None
+    # 5-pillar broker branch portrait (populated by broker_web or demo mock)
+    branch_profile: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
@@ -145,6 +162,8 @@ class ChipAnalysisResult:
                 if self.tdcc_1000_delta_pct is not None
                 else None
             )
+        if self.branch_profile is not None:
+            payload["branch_profile"] = self.branch_profile
         return payload
 
 
@@ -514,6 +533,178 @@ class FinMindBranchCollector(BaseBranchCollector):
         return res
 
 
+class BrokerWebBranchCollector(BaseBranchCollector):
+    """Free public Sysjust broker web 5-pillar analyzer (`provider: "broker_web"`).
+
+    Fetches multi-window (1D/5D/20D) Top-15 buy/sell branch tables + optional `zco0.djhtm`
+    per-stock behavior verification, persists results to SQLite, and falls back honestly to
+    `exchange_real` if broker web tables are temporarily unavailable or not yet published.
+    """
+
+    source_name = "broker_web"
+
+    def __init__(
+        self,
+        cfg: Optional[Dict[str, Any]] = None,
+        db: Optional[Any] = None,
+    ) -> None:
+        self.cfg = cfg or {}
+        self.db = db
+        ds = self.cfg.get("data_sources", {})
+        bc = ds.get("branch_collector", {})
+        self.windows = [int(w) for w in (bc.get("windows") or [1, 5, 20])]
+        self.behavior_verify = bool(bc.get("behavior_verify", True))
+        self.behavior_top_n = int(bc.get("behavior_top_n", 3))
+        self.behavior_lookback_days = int(bc.get("behavior_lookback_days", 60))
+        self.next_day_watchlist = list(bc.get("next_day_branches") or DEFAULT_NEXT_DAY_BRANCHES)
+        self.short_swing_watchlist = list(bc.get("short_swing_branches") or DEFAULT_SHORT_SWING_BRANCHES)
+        self.retail_watchlist = list(bc.get("retail_branches") or DEFAULT_RETAIL_BRANCHES)
+        http = RateLimitedHttpClient(
+            min_delay=float(ds.get("rate_limit_min_sec", 1.2)),
+            max_delay=float(ds.get("rate_limit_max_sec", 2.4)),
+            max_retries=2,
+            timeout=int(ds.get("request_timeout_sec", 15)),
+        )
+        self.client = SysjustBrokerClient(http=http)
+        self._offices_map_cache: Optional[Dict[str, Dict[str, str]]] = None
+
+    def _get_offices_map(self) -> Dict[str, Dict[str, str]]:
+        if self._offices_map_cache is None:
+            self._offices_map_cache = self.db.get_broker_offices_map() if self.db is not None else {}
+        return self._offices_map_cache
+
+    def fetch_branch_trades(
+        self,
+        symbol: str,
+        trade_date: str,
+        total_volume: int,
+        close_price: float,
+        change_pct: float = 0.0,
+    ) -> List[BranchRecord]:
+        tbl = self.client.fetch_zco_window(symbol, trade_date, trade_date)
+        if not tbl:
+            return []
+        out: List[BranchRecord] = []
+        for r in tbl.get("buy_rows", []) + tbl.get("sell_rows", []):
+            out.append(
+                BranchRecord(
+                    branch_id=r.branch_id or r.branch_name,
+                    branch_name=r.branch_name,
+                    buy_shares=r.buy_shares,
+                    sell_shares=r.sell_shares,
+                    buy_price=close_price,
+                    sell_price=close_price,
+                )
+            )
+        return out
+
+    def analyze_chips(
+        self,
+        symbol: str,
+        trade_date: str,
+        total_volume: int,
+        day_trade_volume: int,
+        close_price: float,
+        change_pct: float = 0.0,
+        foreign_net: int = 0,
+        trust_net: int = 0,
+        dealer_net: int = 0,
+        short_margin_ratio: float = 0.0,
+        tdcc_info: Optional[Dict[str, Any]] = None,
+    ) -> ChipAnalysisResult:
+        analyzed = fetch_and_analyze_symbol_broker_web(
+            client=self.client,
+            db=self.db,
+            symbol=symbol,
+            trade_date=trade_date,
+            total_volume=total_volume,
+            day_trade_volume=day_trade_volume,
+            change_pct=change_pct,
+            windows=self.windows,
+            behavior_verify=self.behavior_verify,
+            behavior_top_n=self.behavior_top_n,
+            behavior_lookback_days=self.behavior_lookback_days,
+            next_day_watchlist=self.next_day_watchlist,
+            short_swing_watchlist=self.short_swing_watchlist,
+            retail_watchlist=self.retail_watchlist,
+            offices_map=self._get_offices_map(),
+        )
+        if not analyzed:
+            return _analyze_from_real_exchange_only(
+                total_volume=total_volume,
+                day_trade_volume=day_trade_volume,
+                foreign_net=foreign_net,
+                trust_net=trust_net,
+                dealer_net=dealer_net,
+                short_margin_ratio=short_margin_ratio,
+                fallback_note="公開分點表尚未更新或暫時無法連線（盤後約 17:30 後公布），先改用交易所真實籌碼：",
+                tdcc_info=tdcc_info,
+            )
+
+        profile = analyzed["profile"]
+        safe_vol = max(1, int(total_volume))
+        dt_ratio: Optional[float] = (
+            min(0.95, max(0.0, int(day_trade_volume) / safe_vol))
+            if int(day_trade_volume) > 0
+            else None
+        )
+        nd_ratio = float(profile["next_day"]["ratio"])
+        flagged_names = [x["branch_name"] for x in profile["next_day"].get("flagged", [])]
+        retail_level = str(profile["retail"].get("level", "NEUTRAL"))
+        swing_label = str(profile["swing_main"].get("label", ""))
+        conc_5d = profile["swing_main"].get("concentration_5d")
+        geo_buyers = profile["geo"].get("buyers", [])
+
+        inst_lots = int(round((int(foreign_net) + int(trust_net) + int(dealer_net)) / 1000.0))
+        foreign_lots = int(round(int(foreign_net) / 1000.0))
+        trust_lots = int(round(int(trust_net) / 1000.0))
+        dealer_lots = int(round(int(dealer_net) / 1000.0))
+
+        # Overall chip health tag combining 5-pillar portrait
+        note_parts: List[str] = []
+        if nd_ratio >= 0.15:
+            status = "DANGER"
+            top_f = profile["next_day"]["flagged"][0] if profile["next_day"]["flagged"] else None
+            detail = f"（{top_f['branch_name']}：{top_f['tag']}）" if top_f else ""
+            note_parts.append(f"隔日沖佔比 {nd_ratio * 100:.1f}%{detail}，防開高倒貨")
+        elif nd_ratio >= 0.09 or (dt_ratio is not None and dt_ratio >= 0.45) or retail_level == "CAUTION_BUY":
+            status = "CAUTION"
+            if retail_level == "CAUTION_BUY":
+                note_parts.append(profile["retail"]["note"])
+            else:
+                note_parts.append(f"隔日沖 {nd_ratio * 100:.1f}%、籌碼偏浮動")
+        elif conc_5d is not None and float(conc_5d) >= 0.04:
+            status = "HEALTHY"
+            note_parts.append(f"5日主力集中度 {float(conc_5d) * 100:+.1f}%（{swing_label}）")
+        else:
+            status = "HEALTHY" if nd_ratio < 0.08 else "NEUTRAL"
+            note_parts.append(f"隔日沖偏低 ({nd_ratio * 100:.1f}%)，{swing_label}")
+
+        if geo_buyers and not profile["geo"].get("is_taipei_core"):
+            gb = "、".join(g["branch_name"] for g in geo_buyers[:2])
+            note_parts.append(f"地緣分點({gb})買超")
+        if retail_level == "WASH_OUT":
+            note_parts.append("散戶指標分點賣出洗盤")
+        elif retail_level == "WATCH_BUY":
+            note_parts.append("散戶指標分點現身留意")
+
+        res = ChipAnalysisResult(
+            day_trade_ratio=round(dt_ratio, 4) if dt_ratio is not None else None,
+            next_day_trader_ratio=round(nd_ratio, 4),
+            status=status,
+            note="；".join(note_parts),
+            data_source=self.source_name,
+            branch_connected=True,
+            top_next_day_branches=flagged_names,
+            institutional_net_lots=inst_lots,
+            foreign_net_lots=foreign_lots,
+            trust_net_lots=trust_lots,
+            dealer_net_lots=dealer_lots,
+            branch_profile=profile,
+        )
+        return _apply_tdcc_overlay(res, tdcc_info)
+
+
 class MockBranchCollector(BaseBranchCollector):
     """Deterministic simulated broker branch collector (used for --demo offline verification)."""
 
@@ -599,6 +790,93 @@ class MockBranchCollector(BaseBranchCollector):
 
         return records
 
+    def analyze_chips(
+        self,
+        symbol: str,
+        trade_date: str,
+        total_volume: int,
+        day_trade_volume: int,
+        close_price: float,
+        change_pct: float = 0.0,
+        foreign_net: int = 0,
+        trust_net: int = 0,
+        dealer_net: int = 0,
+        short_margin_ratio: float = 0.0,
+        tdcc_info: Optional[Dict[str, Any]] = None,
+    ) -> ChipAnalysisResult:
+        res = super().analyze_chips(
+            symbol=symbol,
+            trade_date=trade_date,
+            total_volume=total_volume,
+            day_trade_volume=day_trade_volume,
+            close_price=close_price,
+            change_pct=change_pct,
+            foreign_net=foreign_net,
+            trust_net=trust_net,
+            dealer_net=dealer_net,
+            short_margin_ratio=short_margin_ratio,
+            tdcc_info=tdcc_info,
+        )
+        # Attach realistic deterministic 5-pillar preview for --demo UI walkthrough
+        nd_r = float(res.next_day_trader_ratio or 0.0)
+        is_heavy = nd_r >= 0.14
+        res.branch_profile = {
+            "as_of_date": trade_date,
+            "windows_fetched": [1, 5, 20],
+            "next_day": {
+                "ratio": nd_r,
+                "net_lots": int(round((total_volume / 1000.0) * nd_r)),
+                "flagged": [
+                    {
+                        "branch_name": b,
+                        "net_lots": max(15, int(round((total_volume / 1000.0) * nd_r * 0.5))),
+                        "verdict": "BEHAVIOR_CONFIRMED" if is_heavy else "WATCHLIST",
+                        "tag": "本股慣性隔日沖（近期 4/5 次隔日倒貨）" if is_heavy else "隔日沖常客（佔比偏低）",
+                        "flip_rate": 0.80 if is_heavy else 0.25,
+                        "buy_events": 5 if is_heavy else 4,
+                        "next_day_flips": 4 if is_heavy else 1,
+                    }
+                    for b in (res.top_next_day_branches[:2] or ["凱基-台北"])
+                ],
+                "exonerated": [],
+            },
+            "intraday": {
+                "active_branches": [
+                    {"branch_name": "美林", "buy_lots": 420, "sell_lots": 390, "matched_lots": 390, "round_trip_pct": 96.3},
+                    {"branch_name": "摩根大通", "buy_lots": 260, "sell_lots": 210, "matched_lots": 210, "round_trip_pct": 89.4},
+                ],
+            },
+            "swing_main": {
+                "label": "主力派發減碼" if is_heavy else "波段主力吸籌",
+                "concentration_1d": -0.042 if is_heavy else 0.068,
+                "concentration_5d": -0.025 if is_heavy else 0.094,
+                "concentration_20d": 0.012 if is_heavy else 0.118,
+                "accumulators": [
+                    {"branch_name": "台灣摩根士丹利", "net_lots_20d": 1850, "net_lots_5d": 620, "in_1d": True, "buy_purity_pct": 78.5},
+                    {"branch_name": "元大-竹科", "net_lots_20d": 940, "net_lots_5d": 310, "in_1d": True, "buy_purity_pct": 82.0},
+                ],
+            },
+            "geo": {
+                "company_location": "新竹市東區",
+                "is_taipei_core": False,
+                "buyers": [{"branch_name": "元大-竹科", "net_lots": 310, "location": "新竹市東區", "exact_district": True, "window": "5日"}],
+                "sellers": [],
+            },
+            "retail": {
+                "level": "CAUTION_BUY" if is_heavy else "WASH_OUT",
+                "label": "散戶接盤注意" if is_heavy else "散戶洗出",
+                "note": (
+                    "國泰-敦南站買超（+285 張）且主力集中度轉負，留意散戶接盤風險"
+                    if is_heavy
+                    else "國泰-敦南、新光站賣超（-340 張）且主力集中度為正，籌碼由散戶流向大戶"
+                ),
+                "buy_branches": [{"branch_name": "國泰-敦南", "net_lots": 285}] if is_heavy else [],
+                "sell_branches": [] if is_heavy else [{"branch_name": "國泰-敦南", "net_lots": -210}, {"branch_name": "新光", "net_lots": -130}],
+                "net_lots": 285 if is_heavy else -340,
+            },
+        }
+        return res
+
 
 class CustomScraperCollector(BaseBranchCollector):
     """Fetches real branch trades from a user-provided HTTP endpoint.
@@ -649,10 +927,13 @@ class CustomScraperCollector(BaseBranchCollector):
             return []
 
 
-def build_branch_collector(cfg: Dict[str, Any], demo: bool = False) -> BaseBranchCollector:
+def build_branch_collector(
+    cfg: Dict[str, Any], demo: bool = False, db: Optional[Any] = None
+) -> BaseBranchCollector:
     """Resolve branch collector:
     - In `--demo` mode: always uses MockBranchCollector for deterministic offline walkthrough.
     - In real mode: respects `branch_collector.provider`:
+        * "broker_web": Free public Sysjust 5-pillar broker analyzer (1D/5D/20D + behavior + geo + retail alert)
         * "exchange_real" (default): 100% real TWSE/TPEx institutional & day-trade tagging
         * "finmind": real FinMind `TaiwanStockTradingDailyReport` using `finmind.api_token`
         * "custom": user-supplied HTTP JSON endpoint
@@ -664,6 +945,8 @@ def build_branch_collector(cfg: Dict[str, Any], demo: bool = False) -> BaseBranc
     ds = cfg.get("data_sources", {})
     bc_cfg = ds.get("branch_collector", {})
     provider = str(bc_cfg.get("provider", "exchange_real")).lower().strip()
+    if provider == "broker_web":
+        return BrokerWebBranchCollector(cfg=cfg, db=db)
     if provider == "finmind":
         token = str(ds.get("finmind", {}).get("api_token", ""))
         return FinMindBranchCollector(api_token=token)

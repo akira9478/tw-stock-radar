@@ -77,6 +77,71 @@ def make_progress_emitter(json_progress: bool) -> Callable[[str, int, str], None
     return emit
 
 
+def run_test_branch_pipeline(
+    cfg: Dict[str, Any],
+    symbol: str,
+    trade_date: Optional[str] = None,
+    demo: bool = False,
+) -> Dict[str, Any]:
+    """Run 5-pillar broker branch diagnostics on a single stock (`cli.py test-branch <symbol>`)."""
+    from collectors.branch_collector import BrokerWebBranchCollector, MockBranchCollector
+
+    db_path = Path(cfg["_meta"]["db_path_resolved"])
+    out_dir = Path(cfg["_meta"]["output_dir_resolved"])
+    if demo:
+        db_path = out_dir / "tw_stock_radar_demo.db"
+    db = RadarDatabase(db_path)
+
+    sym = str(symbol).strip().upper()
+    if demo:
+        latest_d = seed_demo_database(db, trading_days=60)
+        t_date = trade_date or latest_d
+        bar = db.get_price_bar(sym, t_date)
+        if not bar:
+            sym = "9999"
+            bar = db.get_price_bar(sym, t_date)
+        collector = MockBranchCollector()
+    else:
+        http = _build_http_client(cfg)
+        try:
+            ind_flows = IndustryAndFlowsCollector(db=db, http=http)
+            ind_flows.sync_industries(force=False)
+            ind_flows.sync_broker_offices(force=False)
+        except Exception as exc:
+            logging.debug("Geo metadata prep skipped in test-branch: %s", exc)
+        t_date = trade_date or db.get_latest_trade_date() or dt.date.today().isoformat()
+        bar = db.get_price_bar(sym, t_date)
+        collector = BrokerWebBranchCollector(cfg=cfg, db=db)
+
+    total_vol = int(bar["volume"]) if bar else 10_000_000
+    dt_vol = int(bar.get("day_trade_volume", 0)) if bar else 0
+    close_p = float(bar["close"]) if bar else 100.0
+    chg_p = float(bar.get("change_pct", 0.0)) if bar else 0.0
+    tdcc_info = db.get_tdcc_summary(sym, as_of_date=t_date)
+
+    chip = collector.analyze_chips(
+        symbol=sym,
+        trade_date=t_date,
+        total_volume=total_vol,
+        day_trade_volume=dt_vol,
+        close_price=close_p,
+        change_pct=chg_p,
+        tdcc_info=tdcc_info,
+    )
+    stocks = db.get_all_stocks()
+    s_meta = stocks.get(sym, {})
+    return {
+        "ok": True,
+        "symbol": sym,
+        "name": str(s_meta.get("name", sym)),
+        "trade_date": t_date,
+        "close_price": close_p,
+        "change_pct": chg_p,
+        "volume_lots": int(round(total_vol / 1000.0)),
+        "chip_analysis": chip.to_dict(),
+    }
+
+
 def _build_http_client(cfg: Dict[str, Any]) -> RateLimitedHttpClient:
     ds = cfg.get("data_sources", {})
     return RateLimitedHttpClient(
@@ -264,6 +329,7 @@ def run_daily_pipeline(
             try:
                 ind_flows = IndustryAndFlowsCollector(db=db, http=http, progress_cb=progress_cb)
                 ind_flows.sync_industries(force=False)
+                ind_flows.sync_broker_offices(force=False)
                 recent_dates = db.get_trade_dates(limit=65)
                 if recent_dates:
                     ind_flows.sync_market_daily_flows(recent_dates, max_backfill_days=5)
@@ -295,7 +361,7 @@ def run_daily_pipeline(
     bt_report = backtester.run(db=db, years=1)
 
     # 4. Run strategy funnel & automated PaperPortfolioEngine
-    runner = StrategyRunner(cfg, demo=demo)
+    runner = StrategyRunner(cfg, demo=demo, db=db)
     portfolio_engine = PaperPortfolioEngine(db=db, cfg=cfg)
 
     if demo:

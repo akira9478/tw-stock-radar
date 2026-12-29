@@ -115,6 +115,11 @@ class PaperPortfolioEngine:
         realized_pnl = acct["realized_pnl"]
         exposure_cap = self._effective_exposure_cap(weather)
 
+        # Idempotent re-run guard: clear prior skip logs for `trade_date` so re-running today
+        # (e.g. after updating config or enabling broker branch analysis) never duplicates log rows.
+        with self.db.connect() as conn:
+            conn.execute("DELETE FROM paper_skipped_logs WHERE trade_date=?", (trade_date,))
+
         # ------------------------------------------------------------------
         # Step 1: Execute pending T+1 open orders from prior trading day
         # ------------------------------------------------------------------

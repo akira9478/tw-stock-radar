@@ -1159,54 +1159,84 @@ tbody tr:last-child td {
   box-shadow: var(--shadow-sm);
 }
 
-/* ---------- Poe Divination (擲筊) Widget ---------- */
+/* ---------- Poe Divination (擲筊) 3D Widget ---------- */
 .poe-stage {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 1.1rem 0.5rem 0.7rem;
+  padding: 0.2rem 0.2rem 0.45rem;
   text-align: center;
 }
 
-.poe-blocks {
+.poe-3d-stage {
+  width: 100%;
+  height: 240px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: radial-gradient(circle at 50% 45%, #2b2522 0%, #171413 72%, #0e0c0b 100%);
+  box-shadow: inset 0 2px 18px rgba(0, 0, 0, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1.35rem;
-  height: 92px;
-  margin-bottom: 0.8rem;
+  margin-bottom: 0.6rem;
+  touch-action: none;
 }
 
-.poe-block {
-  width: 72px;
-  height: 72px;
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+.poe-3d-stage canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
 }
 
-.poe-blocks.tossing .poe-block:first-child {
-  animation: poeFlipL 0.48s ease-in-out;
+.poe-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.55rem;
 }
 
-.poe-blocks.tossing .poe-block:last-child {
-  animation: poeFlipR 0.48s ease-in-out;
+.poe-dot-flat,
+.poe-dot-round {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 0.28rem;
+  vertical-align: -1px;
 }
 
-@keyframes poeFlipL {
-  0% { transform: translateY(0) rotate(0deg) scale(1); }
-  45% { transform: translateY(-28px) rotate(-145deg) scale(1.08); }
-  100% { transform: translateY(0) rotate(-360deg) scale(1); }
+.poe-dot-flat {
+  background: #f3dfc1;
+  border: 1px solid #b08968;
 }
 
-@keyframes poeFlipR {
-  0% { transform: translateY(0) rotate(0deg) scale(1); }
-  45% { transform: translateY(-24px) rotate(155deg) scale(1.08); }
-  100% { transform: translateY(0) rotate(360deg) scale(1); }
+.poe-dot-round {
+  background: #dc2626;
+  border: 1px solid #7f1d1d;
 }
 
 .poe-verdict {
-  font-size: 1.35rem;
+  font-size: 1.42rem;
   font-weight: 800;
-  margin-bottom: 0.25rem;
+  margin-bottom: 0.22rem;
+  letter-spacing: 0.04em;
+}
+
+.poe-verdict.sheng {
+  color: var(--tw-up);
+}
+
+.poe-verdict.xiao {
+  color: var(--warn);
+}
+
+.poe-verdict.yin {
+  color: var(--text-muted);
 }
 
 .poe-verdict.sheng { color: var(--tw-up); }
@@ -1697,6 +1727,55 @@ pre code {
   color: var(--text-secondary);
   font-size: 0.7rem;
   font-weight: 600;
+}
+
+.branch-portrait-box {
+  margin-top: 0.55rem;
+  padding-top: 0.55rem;
+  border-top: 1px dashed var(--border);
+}
+
+.branch-portrait-head {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 0.4rem;
+}
+
+.branch-portrait-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.bp-cell {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.42rem 0.55rem;
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.bp-cell-wide {
+  grid-column: 1 / -1;
+}
+
+.bp-cell .k {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 0.16rem;
+}
+
+.bp-cell .v {
+  color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .branch-portrait-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .hidden {
