@@ -35,8 +35,8 @@ TWSE_INDUSTRY_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"
 TPEX_INDUSTRY_URL = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O"
 TWSE_BFI82U_URL = "https://www.twse.com.tw/rwd/zh/fund/BFI82U"
 TWSE_MARGIN_MS_URL = "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN"
-TWSE_BROKER_HQ_URL = "https://www.twse.com.tw/rwd/zh/brokerService/brokerList"
-TWSE_BROKER_BRANCH_URL = "https://www.twse.com.tw/rwd/zh/brokerService/brokerBranchList"
+TWSE_BROKER_HQ_URL = "https://openapi.twse.com.tw/v1/brokerService/brokerList"
+TWSE_BROKER_BRANCH_URL = "https://openapi.twse.com.tw/v1/opendata/OpenData_BRK02"
 
 _TW_ADDR_RE = re.compile(
     r"(?P<city>(?:臺|台)(?:北|中|南|東)|新北|桃園|新竹|苗栗|彰化|南投|雲林|嘉義|屏東|宜蘭|花蓮|澎湖|金門|連江|基隆)(?:市|縣)"
@@ -251,36 +251,67 @@ class IndustryAndFlowsCollector:
         now_ts = dt.datetime.now().isoformat(timespec="seconds")
         office_rows: List[Tuple[str, str, str, str, str, str, str]] = []
 
+        def _pick_first(row: Dict[str, Any], keys: Tuple[str, ...]) -> str:
+            for k in keys:
+                val = row.get(k)
+                if val is not None and str(val).strip():
+                    return str(val).strip()
+            # Fuzzy fallback on Chinese/English key names
+            for k, val in row.items():
+                if val is None or not str(val).strip():
+                    continue
+                kl = str(k).lower()
+                if any(t.lower() in kl for t in keys):
+                    return str(val).strip()
+            return ""
+
         def _parse_broker_payload(payload: Any) -> None:
-            if not isinstance(payload, dict):
+            # Format A: TWSE OpenAPI flat JSON array of dicts (brokerList & OpenData_BRK02)
+            if isinstance(payload, list):
+                for row in payload:
+                    if not isinstance(row, dict):
+                        continue
+                    bid = _pick_first(row, ("Code", "BrokerCode", "BranchCode", "證券商代號", "分公司代號", "券商代號", "代號"))
+                    bname = _pick_first(row, ("Name", "BrokerName", "BranchName", "證券商名稱", "分公司名稱", "券商名稱", "簡稱", "名稱"))
+                    addr = _pick_first(row, ("Address", "營業處所地址", "分公司地址", "地址", "住址"))
+                    if not bname or not addr:
+                        continue
+                    city, dist = parse_tw_city_district(addr)
+                    if not city:
+                        continue
+                    bkey = f"{bid}:{bname}" if bid else bname
+                    office_rows.append((bkey, bid, bname, addr, city, dist, now_ts))
                 return
-            fields = [str(f).strip() for f in (payload.get("fields") or [])]
-            data = payload.get("data") or []
-            if not isinstance(data, list):
-                return
-            id_idx = next((i for i, f in enumerate(fields) if "代號" in f), 0)
-            name_idx = next((i for i, f in enumerate(fields) if "名稱" in f or "券商" in f), 1)
-            addr_idx = next((i for i, f in enumerate(fields) if "地址" in f or "住址" in f), 3)
-            for row in data:
-                if not isinstance(row, list) or len(row) <= max(id_idx, name_idx, addr_idx):
-                    continue
-                bid = str(row[id_idx] or "").strip()
-                bname = str(row[name_idx] or "").strip()
-                addr = str(row[addr_idx] or "").strip()
-                if not bname or not addr:
-                    continue
-                city, dist = parse_tw_city_district(addr)
-                if not city:
-                    continue
-                bkey = f"{bid}:{bname}" if bid else bname
-                office_rows.append((bkey, bid, bname, addr, city, dist, now_ts))
+
+            # Format B: TWSE RWD {fields: [...], data: [[...]]}
+            if isinstance(payload, dict):
+                fields = [str(f).strip() for f in (payload.get("fields") or [])]
+                data = payload.get("data") or []
+                if not isinstance(data, list):
+                    return
+                id_idx = next((i for i, f in enumerate(fields) if "代號" in f), 0)
+                name_idx = next((i for i, f in enumerate(fields) if "名稱" in f or "券商" in f), 1)
+                addr_idx = next((i for i, f in enumerate(fields) if "地址" in f or "住址" in f), 3)
+                for row in data:
+                    if not isinstance(row, list) or len(row) <= max(id_idx, name_idx, addr_idx):
+                        continue
+                    bid = str(row[id_idx] or "").strip()
+                    bname = str(row[name_idx] or "").strip()
+                    addr = str(row[addr_idx] or "").strip()
+                    if not bname or not addr:
+                        continue
+                    city, dist = parse_tw_city_district(addr)
+                    if not city:
+                        continue
+                    bkey = f"{bid}:{bname}" if bid else bname
+                    office_rows.append((bkey, bid, bname, addr, city, dist, now_ts))
 
         for url in (TWSE_BROKER_HQ_URL, TWSE_BROKER_BRANCH_URL):
             try:
-                payload = self.http.get_json(url, params={"response": "json"})
+                payload = self.http.get_json(url)
                 _parse_broker_payload(payload)
             except Exception as exc:
-                logger.debug("TWSE broker office list fetch skipped (%s): %s", url, exc)
+                logger.warning("TWSE broker office list fetch skipped (%s): %s", url, exc)
 
         written = self.db.upsert_broker_offices(office_rows)
         if written > 0:
