@@ -113,7 +113,7 @@ def _format_chip_brief(chip: Dict[str, Any]) -> tuple[str, str]:
         if r_lvl == "CAUTION_BUY":
             parts.append("散戶接盤!")
         elif r_lvl == "WATCH_BUY":
-            parts.append("散戶現身")
+            parts.append("散戶重押")
         elif r_lvl == "WASH_OUT":
             parts.append("散戶洗出")
 
@@ -566,7 +566,8 @@ class HeadlessChartNotifier:
                 chg_col = COL_UP if chg >= 0 else COL_DOWN
 
                 mc = int(p.get("matched_count", 1) or 1)
-                strat_name = str(p.get("strategy_name", ""))[:9]
+                strat_raw = str(p.get("strategy_name", "")).replace("MACD＋KD 同步轉強", "MACD+KD轉強")
+                strat_name = strat_raw[:10]
                 strat_full = f"{strat_name}" + (f" +{mc-1}" if mc >= 2 else "")
 
                 d_tags = p.get("decision_tags") or []

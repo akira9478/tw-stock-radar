@@ -335,8 +335,8 @@ class StrategyRunner:
                 r_info = bp.get("retail") or {}
                 if r_info.get("level") == "CAUTION_BUY" and "散戶接盤注意" not in signal.warnings:
                     signal.warnings.append("散戶接盤注意")
-                elif r_info.get("level") == "WATCH_BUY" and "散戶指標現身" not in signal.warnings:
-                    signal.warnings.append("散戶指標現身")
+                elif r_info.get("level") == "WATCH_BUY" and "散戶指標重押" not in signal.warnings:
+                    signal.warnings.append("散戶指標重押")
                 nd_flagged = (bp.get("next_day") or {}).get("flagged") or []
                 if any(x.get("verdict") == "BEHAVIOR_CONFIRMED" for x in nd_flagged) and "隔日沖行為警示" not in signal.warnings:
                     signal.warnings.append("隔日沖行為警示")

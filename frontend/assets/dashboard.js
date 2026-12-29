@@ -871,7 +871,13 @@
 
       const hasBranchRatio = chip.next_day_trader_ratio !== null && chip.next_day_trader_ratio !== undefined;
       const hasDtRatio = chip.day_trade_ratio !== null && chip.day_trade_ratio !== undefined && Number(chip.day_trade_ratio) > 0;
-      const hasInst = chip.institutional_net_lots !== null && chip.institutional_net_lots !== undefined;
+      const hasInst =
+        chip.institutional_net_lots !== null &&
+        chip.institutional_net_lots !== undefined &&
+        (Number(chip.institutional_net_lots) !== 0 ||
+          Number(chip.foreign_net_lots || 0) !== 0 ||
+          Number(chip.trust_net_lots || 0) !== 0 ||
+          Number(chip.dealer_net_lots || 0) !== 0);
       const hasTdcc = chip.tdcc_400_plus_pct !== null && chip.tdcc_400_plus_pct !== undefined;
 
       const ndRatio = hasBranchRatio ? Number(chip.next_day_trader_ratio) * 100 : null;

@@ -75,7 +75,8 @@ DEFAULT_SHORT_SWING_BRANCHES: List[str] = [
     "大昌",
 ]
 
-# Retail / digital account hubs: used for 3-level alert (never hard-blocks a stock)
+# Core retail / online-account hubs ("四大散戶指標"): used for thresholded 3-level alert
+# (Excludes 元大/富邦 HQ by default because their HQs carry heavy ETF/warrant/institutional market-making noise)
 DEFAULT_RETAIL_BRANCHES: List[str] = [
     "國泰-敦南",
     "國泰敦南",
@@ -86,31 +87,27 @@ DEFAULT_RETAIL_BRANCHES: List[str] = [
     "永豐金-敦南",
     "永豐金",
     "玉山",
-    "台新",
-    "元大",
-    "富邦",
 ]
 
-# Specific exact/HQ names that represent retail hubs (avoid matching every regional branch like 富邦-嘉義)
+# Specific exact/HQ names that represent core retail hubs
 _HQ_EXACT_RETAIL_NAMES = {
     "國泰",
+    "國泰證券",
     "國泰-綜合",
+    "國泰綜合",
     "國泰-敦南",
     "國泰敦南",
     "國泰-館前",
     "新光",
+    "新光證券",
     "新光-總公司",
     "玉山",
+    "玉山證券",
     "玉山-總公司",
-    "台新",
-    "台新-總公司",
     "永豐金",
+    "永豐金證券",
     "永豐金-總公司",
     "永豐金-敦南",
-    "元大",
-    "元大-總公司",
-    "富邦",
-    "富邦-總公司",
 }
 
 TAIPEI_CORE_DISTRICTS = {"信義區", "大安區", "中山區", "松山區", "中正區"}
@@ -884,42 +881,68 @@ def analyze_five_pillars(
         geo_sellers = geo_sellers[:3]
 
     # ------------------------------------------------------------------
-    # Pillar 5: 散戶指標分點 (3-level alert combined with concentration)
+    # Pillar 5: 散戶指標分點 (Thresholded 3-level alert — only fires on meaningful share/rank)
     # ------------------------------------------------------------------
     retail_buy_1d: List[Dict[str, Any]] = []
     retail_sell_1d: List[Dict[str, Any]] = []
-    for row in buy_1d:
+    retail_top3_buy = False
+    retail_top5_sell = False
+    for rank, row in enumerate(buy_1d):
         if _match_retail_hub(row.branch_name, retail_watchlist) and row.net_lots > 0:
-            retail_buy_1d.append({"branch_name": row.branch_name, "net_lots": row.net_lots})
-    for row in sell_1d:
+            retail_buy_1d.append({"branch_name": row.branch_name, "net_lots": row.net_lots, "rank": rank + 1})
+            if rank < 3:
+                retail_top3_buy = True
+    for rank, row in enumerate(sell_1d):
         if _match_retail_hub(row.branch_name, retail_watchlist) and row.net_lots < 0:
-            retail_sell_1d.append({"branch_name": row.branch_name, "net_lots": row.net_lots})
+            retail_sell_1d.append({"branch_name": row.branch_name, "net_lots": row.net_lots, "rank": rank + 1})
+            if rank < 5:
+                retail_top5_sell = True
 
     retail_buy_lots = sum(x["net_lots"] for x in retail_buy_1d)
     retail_sell_lots = sum(abs(x["net_lots"]) for x in retail_sell_1d)
     net_retail_lots = retail_buy_lots - retail_sell_lots
+    net_retail_ratio = net_retail_lots / safe_vol_lots  # signed share of today's total volume
     c1 = conc_1d if conc_1d is not None else 0.0
     c5 = conc_5d if conc_5d is not None else c1
 
-    if retail_buy_1d and net_retail_lots > 0 and (c1 <= -0.02 or c5 <= -0.03):
+    if (
+        retail_buy_1d
+        and net_retail_lots > 0
+        and (net_retail_ratio >= 0.02 or retail_top3_buy)
+        and (c1 <= -0.02 or c5 <= -0.03)
+    ):
         retail_level = "CAUTION_BUY"
         retail_label = "散戶接盤注意"
         names = "、".join(x["branch_name"] for x in retail_buy_1d[:3])
-        retail_note = f"{names}等散戶指標分點站買超（+{retail_buy_lots:,} 張）且主力集中度轉負，留意散戶接盤風險"
-    elif retail_buy_1d and net_retail_lots > 0:
+        retail_note = (
+            f"{names}等散戶指標站買超（+{retail_buy_lots:,} 張，佔量 {net_retail_ratio * 100:.1f}%）"
+            "且主力集中度轉負，留意散戶接盤風險"
+        )
+    elif retail_buy_1d and net_retail_lots > 0 and retail_top3_buy and net_retail_ratio >= 0.03:
         retail_level = "WATCH_BUY"
-        retail_label = "散戶指標現身"
+        retail_label = "散戶指標重押"
         names = "、".join(x["branch_name"] for x in retail_buy_1d[:3])
-        retail_note = f"{names}站買超（+{retail_buy_lots:,} 張），但主力集中度仍未轉弱，留意為散戶跟風或大戶借殼"
-    elif retail_sell_1d and net_retail_lots < 0 and (c1 >= 0.02 or c5 >= 0.02):
+        retail_note = (
+            f"{names}擠進買超前三（+{retail_buy_lots:,} 張，佔量 {net_retail_ratio * 100:.1f}%），"
+            "但主力集中度仍未轉弱，留意為散戶跟風或大戶借殼"
+        )
+    elif (
+        retail_sell_1d
+        and net_retail_lots < 0
+        and (abs(net_retail_ratio) >= 0.02 or retail_top5_sell)
+        and (c1 >= 0.02 or c5 >= 0.02)
+    ):
         retail_level = "WASH_OUT"
         retail_label = "散戶洗出"
         names = "、".join(x["branch_name"] for x in retail_sell_1d[:3])
-        retail_note = f"{names}站賣超（-{retail_sell_lots:,} 張）且主力集中度為正，籌碼由散戶流向大戶"
+        retail_note = (
+            f"{names}站賣超（-{retail_sell_lots:,} 張，佔量 {abs(net_retail_ratio) * 100:.1f}%）"
+            "且主力集中度為正，籌碼由散戶流向大戶"
+        )
     else:
         retail_level = "NEUTRAL"
         retail_label = "中性"
-        retail_note = "指標散戶分點無明顯單邊失衡"
+        retail_note = "四大散戶指標分點無顯著單邊失衡"
 
     return {
         "as_of_date": trade_date,
