@@ -40,7 +40,6 @@ logger = logging.getLogger(__name__)
 
 # Public Sysjust broker web mirrors (same HTML table format, zero CAPTCHA, zero login)
 DEFAULT_SYSJUST_MIRRORS: List[str] = [
-    "https://just2.entrust.com.tw",
     "https://djinfo.cathaysec.com.tw",
     "https://fubon-ebrokerdj.fbs.com.tw",
     "https://concords.moneydj.com",
@@ -605,14 +604,17 @@ class SysjustBrokerClient:
             min_delay=1.2, max_delay=2.4, max_retries=2, timeout=15
         )
         self.mirrors = list(mirrors or DEFAULT_SYSJUST_MIRRORS)
-        self._active_mirror_idx = 0
+        self._active_mirror: Optional[str] = None
+        self._dead_mirrors: set[str] = set()
         self.last_errors: List[str] = []
 
     def _ordered_mirrors(self) -> List[str]:
-        if not self.mirrors:
+        alive = [m for m in self.mirrors if m not in self._dead_mirrors]
+        if not alive:
             return []
-        idx = self._active_mirror_idx % len(self.mirrors)
-        return self.mirrors[idx:] + self.mirrors[:idx]
+        if self._active_mirror and self._active_mirror in alive:
+            return [self._active_mirror] + [m for m in alive if m != self._active_mirror]
+        return alive
 
     def fetch_zco_window(
         self, symbol: str, start_date: str, end_date: str
@@ -634,12 +636,14 @@ class SysjustBrokerClient:
                     continue
                 parsed = parse_zco_html(html)
                 if parsed["buy_rows"] or parsed["sell_rows"]:
-                    if base in self.mirrors:
-                        self._active_mirror_idx = self.mirrors.index(base)
+                    self._active_mirror = base
                     parsed["mirror"] = base
                     return parsed
                 self.last_errors.append(f"{base}: table header found but 0 rows for {start_date}~{end_date}")
             except Exception as exc:
+                err_s = str(exc)
+                if "NameResolutionError" in err_s or "Name or service not known" in err_s:
+                    self._dead_mirrors.add(base)
                 self.last_errors.append(f"{base}: {exc}")
                 logger.warning("Sysjust mirror %s failed for %s (%s~%s): %s", base, symbol, start_date, end_date, exc)
                 continue

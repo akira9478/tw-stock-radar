@@ -362,6 +362,42 @@ def test_branch(
     console.print(tbl)
 
 
+@app.command(name="notify")
+def notify_only(
+    config: Optional[Path] = typer.Option(None, "--config", "-c", help="自訂 config.yaml 路徑"),
+) -> None:
+    """直接讀取現有 output/daily_report.json，2 秒內重新繪製總覽圖卡並推播（不重抓行情、不重跑選股與模擬倉）。"""
+    from database import RadarDatabase
+    from plugins.notifier import HeadlessChartNotifier
+
+    cfg = load_config(config)
+    setup_logging(cfg.get("app", {}).get("log_level", "INFO"), json_progress=False)
+    out_dir = Path(cfg["_meta"]["output_dir_resolved"])
+    report_path = out_dir / "daily_report.json"
+    if not report_path.is_file():
+        console.print(f"[red]找不到報告檔：{report_path}，請先執行一次 daily。[/red]")
+        raise typer.Exit(code=1)
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    db = RadarDatabase(Path(cfg["_meta"]["db_path_resolved"]))
+    notifier = HeadlessChartNotifier(cfg=cfg, output_dir=out_dir)
+    res = notifier.notify(db=db, report=report)
+    if res.get("skipped"):
+        console.print("[yellow]config.yaml 尚未啟用 plugins.notifier.enabled，略過繪圖與推播。[/yellow]")
+        return
+
+    channels = ", ".join(res.get("channels", {}).keys()) or "僅本機出圖（未啟用 TG/Discord）"
+    console.print(
+        Panel.fit(
+            f"[bold green]重繪並推播完成[/bold green]\n"
+            f"報告日期：{report.get('meta', {}).get('trade_date', '')}\n"
+            f"出圖數量：{len(res.get('charts_rendered', []))} 張\n"
+            f"推播通道：{channels}",
+            border_style="green",
+        )
+    )
+
+
 @app.command(name="config")
 def configure(
     config: Optional[Path] = typer.Option(None, "--config", "-c", help="自訂 config.yaml 路徑"),

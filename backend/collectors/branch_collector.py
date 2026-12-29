@@ -236,10 +236,11 @@ class BaseBranchCollector(abc.ABC):
                 flagged_branches.append(rec.branch_name)
 
         next_day_ratio = min(0.95, max(0.0, next_day_net_buy / non_day_trade_vol))
-        inst_lots = int(round((foreign_net + trust_net + dealer_net) / 1000.0))
-        foreign_lots = int(round(int(foreign_net) / 1000.0))
-        trust_lots = int(round(int(trust_net) / 1000.0))
-        dealer_lots = int(round(int(dealer_net) / 1000.0))
+        has_inst = (int(foreign_net) != 0) or (int(trust_net) != 0) or (int(dealer_net) != 0)
+        inst_lots = int(round((int(foreign_net) + int(trust_net) + int(dealer_net)) / 1000.0)) if has_inst else None
+        foreign_lots = int(round(int(foreign_net) / 1000.0)) if has_inst else None
+        trust_lots = int(round(int(trust_net) / 1000.0)) if has_inst else None
+        dealer_lots = int(round(int(dealer_net) / 1000.0)) if has_inst else None
 
         source_prefix = "[模擬分點] " if self.source_name == "mock" else ""
         if next_day_ratio >= 0.15:
@@ -656,10 +657,11 @@ class BrokerWebBranchCollector(BaseBranchCollector):
         conc_5d = profile["swing_main"].get("concentration_5d")
         geo_buyers = profile["geo"].get("buyers", [])
 
-        inst_lots = int(round((int(foreign_net) + int(trust_net) + int(dealer_net)) / 1000.0))
-        foreign_lots = int(round(int(foreign_net) / 1000.0))
-        trust_lots = int(round(int(trust_net) / 1000.0))
-        dealer_lots = int(round(int(dealer_net) / 1000.0))
+        has_inst = (int(foreign_net) != 0) or (int(trust_net) != 0) or (int(dealer_net) != 0)
+        inst_lots = int(round((int(foreign_net) + int(trust_net) + int(dealer_net)) / 1000.0)) if has_inst else None
+        foreign_lots = int(round(int(foreign_net) / 1000.0)) if has_inst else None
+        trust_lots = int(round(int(trust_net) / 1000.0)) if has_inst else None
+        dealer_lots = int(round(int(dealer_net) / 1000.0)) if has_inst else None
 
         # Overall chip health tag combining 5-pillar portrait
         note_parts: List[str] = []

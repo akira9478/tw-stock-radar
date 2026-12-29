@@ -92,43 +92,54 @@ def _format_chip_brief(chip: Dict[str, Any]) -> tuple[str, str]:
         "UNKNOWN": TXT_MUTED,
     }.get(raw_status, TXT_SUB)
 
+    short_label = {
+        "HEALTHY": "健康",
+        "CAUTION": "留意",
+        "DANGER": "警戒",
+        "NEUTRAL": "中性",
+        "UNKNOWN": "未知",
+    }.get(raw_status, label)
+
     parts: List[str] = []
     bp = chip.get("branch_profile") if isinstance(chip.get("branch_profile"), dict) else None
     if bp:
         sw = bp.get("swing_main") or {}
         c5 = sw.get("concentration_5d")
         if c5 is not None:
-            parts.append(f"5D集中 {float(c5) * 100:+.1f}%")
+            parts.append(f"5D{float(c5) * 100:+.1f}%")
+
         ret = bp.get("retail") or {}
-        if ret.get("level") == "CAUTION_BUY":
-            parts.append("⚠散戶接盤")
-        elif ret.get("level") == "WASH_OUT":
+        r_lvl = str(ret.get("level") or "")
+        if r_lvl == "CAUTION_BUY":
+            parts.append("散戶接盤!")
+        elif r_lvl == "WATCH_BUY":
+            parts.append("散戶現身")
+        elif r_lvl == "WASH_OUT":
             parts.append("散戶洗出")
+
         geo = bp.get("geo") or {}
         if geo.get("buyers") and not geo.get("is_taipei_core"):
             parts.append("地緣買")
 
     nd = chip.get("next_day_trader_ratio")
     if nd is not None:
-        parts.append(f"隔日沖 {float(nd) * 100:.1f}%")
+        parts.append(f"隔日{float(nd) * 100:.0f}%")
 
     tdcc_400 = chip.get("tdcc_400_plus_pct")
     if tdcc_400 is not None:
-        d400 = chip.get("tdcc_400_delta_pct")
-        d_txt = f"({float(d400):+.1f}%)" if d400 is not None else ""
-        parts.append(f"大戶 {float(tdcc_400):.0f}%{d_txt}")
+        parts.append(f"大戶{float(tdcc_400):.0f}%")
 
     inst = chip.get("institutional_net_lots")
-    if inst is not None:
-        parts.append(f"法人 {int(inst):+,}張")
+    if inst is not None and not bp:
+        parts.append(f"法人{int(inst):+,}張")
 
     dt_raw = chip.get("day_trade_ratio")
-    if dt_raw is not None and float(dt_raw) > 0:
-        parts.append(f"當沖 {float(dt_raw) * 100:.1f}%")
+    if dt_raw is not None and float(dt_raw) > 0 and len(parts) < 3:
+        parts.append(f"當沖{float(dt_raw) * 100:.0f}%")
 
     if not parts:
         return label, status_color
-    return f"{label} · {' / '.join(parts[:2])}", status_color
+    return f"{short_label} | {' · '.join(parts[:3])}", status_color
 
 
 class HeadlessChartNotifier:
@@ -296,7 +307,7 @@ class HeadlessChartNotifier:
             activity_lines.append((
                 "今日平倉",
                 COL_UP if pnl >= 0 else COL_DOWN,
-                f"{tr.get('symbol')} {tr.get('name')}  {float(tr.get('entry_price',0)):.2f} ➔ {float(tr.get('exit_price',0)):.2f}（淨損益 {pnl:+,.0f}）",
+                f"{tr.get('symbol')} {tr.get('name')}  {float(tr.get('entry_price',0)):.2f} → {float(tr.get('exit_price',0)):.2f}（淨損益 {pnl:+,.0f}）",
                 str(tr.get("exit_reason", ""))[:26],
             ))
         for ord_item in pending_orders[:4]:
@@ -329,7 +340,7 @@ class HeadlessChartNotifier:
         h_foot = 0.50
         total_h = h_top + h_kpis + h_thead + h_open_body + h_act_title + h_act_body + h_foot
 
-        fig, ax = plt.subplots(figsize=(10.6, total_h), dpi=150)
+        fig, ax = plt.subplots(figsize=(13.0, total_h), dpi=150)
         fig.patch.set_facecolor(BG_PAGE)
         ax.set_facecolor(BG_PAGE)
         ax.set_xlim(0, 100)
@@ -491,7 +502,7 @@ class HeadlessChartNotifier:
         h_foot = 0.78
         total_h = h_top + h_kpis + h_thead + h_body + h_foot
 
-        fig, ax = plt.subplots(figsize=(10.6, total_h), dpi=150)
+        fig, ax = plt.subplots(figsize=(13.0, total_h), dpi=150)
         fig.patch.set_facecolor(BG_PAGE)
         ax.set_facecolor(BG_PAGE)
         ax.set_xlim(0, 100)
@@ -530,13 +541,13 @@ class HeadlessChartNotifier:
         # Table header
         ax.add_patch(Rectangle((2.2, cursor - h_thead + 0.04), 95.6, h_thead - 0.06, facecolor=BG_HEADER, edgecolor=BORDER, linewidth=0.8))
         q_cols = [
-            (3.2, "#", "left"),
-            (6.8, "桶", "left"),
-            (13.0, "標的", "left"),
-            (28.5, "策略（分類）", "left"),
-            (55.5, "收盤 / 漲跌", "right"),
-            (58.0, "決策標記", "left"),
-            (76.5, "籌碼狀態", "left"),
+            (2.9, "#", "left"),
+            (5.6, "桶", "left"),
+            (10.5, "標的", "left"),
+            (23.2, "策略", "left"),
+            (49.2, "收盤 / 漲跌", "right"),
+            (51.4, "決策標記", "left"),
+            (67.2, "籌碼與五維分點摘要", "left"),
         ]
         for cx, ctxt, ha in q_cols:
             ax.text(cx, cursor - h_thead * 0.48, ctxt, color=TXT_SUB, fontsize=8.0, fontweight="bold", va="center", ha=ha)
@@ -555,23 +566,26 @@ class HeadlessChartNotifier:
                 chg_col = COL_UP if chg >= 0 else COL_DOWN
 
                 mc = int(p.get("matched_count", 1) or 1)
-                cat = str(p.get("strategy_category") or "")
-                strat_name = str(p.get("strategy_name", ""))[:10]
-                strat_full = f"{strat_name}" + (f" [{cat}]" if cat else "") + (f" +{mc-1}" if mc >= 2 else "")
+                strat_name = str(p.get("strategy_name", ""))[:9]
+                strat_full = f"{strat_name}" + (f" +{mc-1}" if mc >= 2 else "")
 
                 d_tags = p.get("decision_tags") or []
-                d_txt = str(d_tags[0])[:14] if d_tags else "—"
-                d_col = COL_DOWN if d_txt == "可進場" else (COL_WARN if ("已滿" in d_txt or "警示" in d_txt) else TXT_SUB)
+                d_raw = str(d_tags[0]) if d_tags else "—"
+                d_txt = (
+                    d_raw.replace("動能名額已滿（0，盤勢政策）", "動能名額滿(盤勢)")
+                    .replace("持股槽位已滿 ", "槽位滿")
+                )[:14]
+                d_col = COL_DOWN if d_txt == "可進場" else (COL_WARN if ("滿" in d_txt or "警示" in d_txt) else TXT_SUB)
 
                 chip_txt, chip_col = _format_chip_brief(p.get("chip_analysis", {}) or {})
 
-                ax.text(3.2, y, str(i + 1), color=TXT_MUTED, fontsize=8.0, va="center")
-                ax.text(6.8, y, b_lbl, color=b_col, fontsize=8.0, fontweight="bold", va="center")
-                ax.text(13.0, y, f"{p.get('symbol')} {str(p.get('name',''))[:5]}", color=TXT_MAIN, fontsize=8.5, fontweight="bold", va="center")
-                ax.text(28.5, y, strat_full, color=TXT_SUB, fontsize=7.9, va="center")
-                ax.text(55.5, y, f"{float(p.get('close_price',0)):.2f} ({chg:+.1f}%)", color=chg_col, fontsize=8.2, fontweight="bold", va="center", ha="right")
-                ax.text(58.0, y, d_txt, color=d_col, fontsize=7.9, fontweight="bold" if d_txt == "可進場" else "normal", va="center")
-                ax.text(76.5, y, chip_txt[:22], color=chip_col, fontsize=7.8, va="center")
+                ax.text(2.9, y, str(i + 1), color=TXT_MUTED, fontsize=8.0, va="center")
+                ax.text(5.6, y, b_lbl, color=b_col, fontsize=8.0, fontweight="bold", va="center")
+                ax.text(10.5, y, f"{p.get('symbol')} {str(p.get('name',''))[:5]}", color=TXT_MAIN, fontsize=8.5, fontweight="bold", va="center")
+                ax.text(23.2, y, strat_full, color=TXT_SUB, fontsize=8.0, va="center")
+                ax.text(49.2, y, f"{float(p.get('close_price',0)):.2f} ({chg:+.1f}%)", color=chg_col, fontsize=8.2, fontweight="bold", va="center", ha="right")
+                ax.text(51.4, y, d_txt, color=d_col, fontsize=7.9, fontweight="bold" if d_txt == "可進場" else "normal", va="center")
+                ax.text(67.2, y, chip_txt, color=chip_col, fontsize=7.9, va="center")
         cursor -= h_body
 
         # Policy footer box
@@ -725,7 +739,7 @@ class HeadlessChartNotifier:
             cy = 20
             for tr in week_closed[-3:]:
                 pnl = float(tr.get("net_pnl", 0.0))
-                ax_box.text(6, cy, f"{tr['symbol']} {str(tr['name'])[:4]}  {float(tr['entry_price']):.1f}➔{float(tr['exit_price']):.1f}", color=TXT_MAIN, fontsize=8.0, va="center")
+                ax_box.text(6, cy, f"{tr['symbol']} {str(tr['name'])[:4]}  {float(tr['entry_price']):.1f}→{float(tr['exit_price']):.1f}", color=TXT_MAIN, fontsize=8.0, va="center")
                 ax_box.text(94, cy, f"{pnl:+,.0f}", color=COL_UP if pnl >= 0 else COL_DOWN, fontsize=8.2, fontweight="bold", va="center", ha="right")
                 cy -= 6.5
 
@@ -944,21 +958,32 @@ class HeadlessChartNotifier:
 
         tg_cfg = self.cfg.get("telegram", {})
         if tg_cfg.get("enabled") and tg_cfg.get("bot_token") and tg_cfg.get("chat_id"):
-            results["channels"]["telegram"] = self._push_telegram(
+            tg_res = self._push_telegram(
                 bot_token=str(tg_cfg["bot_token"]),
                 chat_id=str(tg_cfg["chat_id"]),
                 header_text=header_text,
                 core_cards=core_cards,
                 charts=extra_charts,
             )
+            results["channels"]["telegram"] = tg_res
+            logger.info("Pushed %d image(s) to Telegram chat %s", tg_res.get("photos_sent", 0), tg_cfg["chat_id"])
 
         dc_cfg = self.cfg.get("discord", {})
         if dc_cfg.get("enabled") and dc_cfg.get("webhook_url"):
-            results["channels"]["discord"] = self._push_discord(
+            dc_res = self._push_discord(
                 webhook_url=str(dc_cfg["webhook_url"]),
                 header_text=header_text,
                 core_cards=core_cards,
                 charts=extra_charts,
+            )
+            results["channels"]["discord"] = dc_res
+            logger.info("Pushed %d image(s) to Discord webhook", dc_res.get("photos_sent", 0))
+
+        if not results["channels"]:
+            logger.warning(
+                "Notifier rendered %d card(s) to %s, but no Telegram/Discord channel is enabled with credentials; skipping push.",
+                len(core_cards),
+                self.chart_dir,
             )
 
         if weekly_included and week_key:
