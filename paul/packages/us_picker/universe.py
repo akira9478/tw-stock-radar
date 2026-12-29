@@ -24,7 +24,7 @@ US_THEME_UNIVERSE: Dict[str, Tuple[str, List[str]]] = {
     ),
     "記憶體與儲存": (
         "記憶體/NAND控制IC/模組",
-        ["MU", "WDC", "STX", "PSTG", "SNDK"],
+        ["MU", "WDC", "STX", "NTAP"],
     ),
     "電力能源與核電": (
         "重電/電網/儲能/BBU",

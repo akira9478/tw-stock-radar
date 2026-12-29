@@ -159,8 +159,17 @@ def run_us_paul_picker(
 
         wk = _resample_ohlcv(df, "W-FRI")
         wk_gain = 0.0
+        prev_wk_gain = 0.0
         if len(wk) >= 2 and float(wk["close"].iloc[-2]) > 0:
             wk_gain = round(((float(wk["close"].iloc[-1]) - float(wk["close"].iloc[-2])) / float(wk["close"].iloc[-2])) * 100.0, 2)
+        if len(wk) >= 3 and float(wk["close"].iloc[-3]) > 0:
+            prev_wk_gain = round(((float(wk["close"].iloc[-2]) - float(wk["close"].iloc[-3])) / float(wk["close"].iloc[-3])) * 100.0, 2)
+        # Rolling 5-trading-day gain prevents Monday/Tuesday partial-week blind spots
+        roll_5d_gain = 0.0
+        if len(df) >= 6 and float(df["close"].iloc[-6]) > 0:
+            roll_5d_gain = round(((close - float(df["close"].iloc[-6])) / float(df["close"].iloc[-6])) * 100.0, 2)
+        eff_wk_gain = round(max(wk_gain, roll_5d_gain), 2)
+
         ma5 = float(df["close"].rolling(5).mean().iloc[-1])
         ma20 = float(df["close"].rolling(20).mean().iloc[-1])
         prior_hi = float(df["high"].iloc[:-1].max())
@@ -173,7 +182,8 @@ def run_us_paul_picker(
                 "tw_hint": meta["tw_hint"],
                 "close": round(close, 2),
                 "change_pct": chg_1d,
-                "weekly_gain_pct": wk_gain,
+                "weekly_gain_pct": eff_wk_gain,
+                "prev_weekly_gain_pct": prev_wk_gain,
                 "dollar_vol_b": round(dv_1d / 1e9, 2),  # USD Billions
                 "avg_dv_5d_b": round(dv_5d_avg / 1e9, 2),
                 "above_ma20": close >= ma20,
@@ -201,16 +211,23 @@ def run_us_paul_picker(
     breakouts = [
         x
         for x in all_stats
-        if x["above_ma20"] and (x["weekly_gain_pct"] >= wk_min or (x["is_new_high"] and x["weekly_gain_pct"] >= 6.0))
+        if x["above_ma20"]
+        and (
+            x["weekly_gain_pct"] >= wk_min
+            or x["prev_weekly_gain_pct"] >= strong_wk
+            or (x["is_new_high"] and x["weekly_gain_pct"] >= 5.0)
+        )
     ]
-    breakouts.sort(key=lambda x: (-x["weekly_gain_pct"], -x["dollar_vol_b"]))
+    breakouts.sort(key=lambda x: (-max(x["weekly_gain_pct"], x["prev_weekly_gain_pct"]), -x["dollar_vol_b"]))
     for b in breakouts:
         if b["weekly_gain_pct"] >= strong_wk:
-            b["signal_tag"] = "週K>=20%飆股"
+            b["signal_tag"] = "5日>=20%飆股"
+        elif b["prev_weekly_gain_pct"] >= strong_wk:
+            b["signal_tag"] = "上週>=20%飆股"
         elif b["weekly_gain_pct"] >= wk_min:
-            b["signal_tag"] = "週K強勢"
+            b["signal_tag"] = "5日強勢"
         else:
-            b["signal_tag"] = "創波段新高"
+            b["signal_tag"] = "創半年新高"
 
     return {
         "meta": {

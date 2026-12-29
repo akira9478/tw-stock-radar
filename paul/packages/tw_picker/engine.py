@@ -157,6 +157,13 @@ def _evaluate_symbol_paul_tracks(
     wk_close = float(wk["close"].iloc[-1])
     wk_prev_close = float(wk["close"].iloc[-2])
     wk_gain_pct = ((wk_close - wk_prev_close) / wk_prev_close * 100.0) if wk_prev_close > 0 else 0.0
+    # Rolling 5-trading-day gain so Monday/Tuesday partial week doesn't miss a 5-day +20% breakout
+    roll_5d_pct = (
+        ((close - float(close_s.iloc[-6])) / float(close_s.iloc[-6]) * 100.0)
+        if len(close_s) >= 6 and float(close_s.iloc[-6]) > 0
+        else wk_gain_pct
+    )
+    eff_wk_gain = max(wk_gain_pct, roll_5d_pct)
     prev_wk_gain_pct = 0.0
     if len(wk) >= 3 and float(wk["close"].iloc[-3]) > 0:
         prev_wk_gain_pct = (wk_prev_close - float(wk["close"].iloc[-3])) / float(wk["close"].iloc[-3]) * 100.0
@@ -167,7 +174,7 @@ def _evaluate_symbol_paul_tracks(
     )
     wk_macd_rising = _compute_weekly_macd_rising(wk)
     wk_high_26 = float(wk["high"].iloc[-27:-1].max()) if len(wk) >= 6 else float(wk["high"].iloc[:-1].max())
-    is_wk_breakout = wk_close > wk_high_26 and wk_vol_ratio >= 1.35 and wk_gain_pct >= 8.0
+    is_wk_breakout = wk_close > wk_high_26 and wk_vol_ratio >= 1.35 and eff_wk_gain >= 8.0
 
     # Monthly bar metrics
     mo_gain_pct = 0.0
@@ -194,14 +201,14 @@ def _evaluate_symbol_paul_tracks(
     reasons: List[str] = []
     score = 0.0
 
-    # Track 1: 週K漲幅 >= 20% 飆股 / 首根放量週K過高
-    if (wk_gain_pct >= wk_thresh or is_wk_breakout) and close > ma20:
+    # Track 1: 週K/近5日漲幅 >= 20% 飆股 / 首根放量週K過高
+    if (eff_wk_gain >= wk_thresh or is_wk_breakout) and close > ma20:
         tracks.append("WEEKLY_20")
-        if wk_gain_pct >= wk_thresh:
-            reasons.append(f"週K強漲 {wk_gain_pct:+.1f}%（達20%飆股線）")
-            score += 4.5 + min(2.0, (wk_gain_pct - wk_thresh) / 10.0)
+        if eff_wk_gain >= wk_thresh:
+            reasons.append(f"週/5日強漲 {eff_wk_gain:+.1f}%（達20%飆股線）")
+            score += 4.5 + min(2.0, (eff_wk_gain - wk_thresh) / 10.0)
         else:
-            reasons.append(f"放量週K過半年高（週漲 {wk_gain_pct:+.1f}%，週量 {wk_vol_ratio:.1f}x）")
+            reasons.append(f"放量週K過半年高（週漲 {eff_wk_gain:+.1f}%，週量 {wk_vol_ratio:.1f}x）")
             score += 3.6
         if wk_macd_rising:
             reasons.append("週MACD紅柱放大")
@@ -292,7 +299,7 @@ def _evaluate_symbol_paul_tracks(
         "score": round(score, 2),
         "close": round(close, 2),
         "change_pct": round(chg_1d, 2),
-        "weekly_gain_pct": round(wk_gain_pct, 2),
+        "weekly_gain_pct": round(eff_wk_gain, 2),
         "prev_weekly_gain_pct": round(prev_wk_gain_pct, 2),
         "monthly_gain_pct": round(mo_gain_pct, 2),
         "avg_turnover_5_yi": round(avg_turn_5 / 1e8, 2),

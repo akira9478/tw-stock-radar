@@ -55,6 +55,8 @@ def _configure_matplotlib():
     chosen = [name for name in preferred if name in available] or ["DejaVu Sans"]
     plt.rcParams["font.sans-serif"] = chosen
     plt.rcParams["axes.unicode_minus"] = False
+    # Disable LaTeX mathtext parsing so multiple '$' currency signs never hijack CJK text
+    plt.rcParams["text.parse_math"] = False
     return plt
 
 
