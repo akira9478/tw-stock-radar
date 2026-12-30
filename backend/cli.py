@@ -359,6 +359,15 @@ def test_branch(
     ret_lines = [f"[{r_col}]{ret.get('label', '中性')}[/{r_col}]：{ret.get('note', '')}"]
     tbl.add_row("5. 散戶指標", "\n".join(ret_lines))
 
+    # 6. Same-type Cluster Alerts
+    c_alerts = bp.get("cluster_alerts") or []
+    if c_alerts:
+        ca_lines = []
+        for ca in c_alerts:
+            col = "yellow" if ca.get("level") == "WARN" else "green"
+            ca_lines.append(f"[{col}]{ca.get('label', '')}[/{col}]：{ca.get('note', '')}")
+        tbl.add_row("同類群聚警示", "\n".join(ca_lines))
+
     console.print(tbl)
 
 

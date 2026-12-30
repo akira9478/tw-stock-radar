@@ -53,16 +53,21 @@ DEFAULT_NEXT_DAY_BRANCHES: List[str] = [
     "凱基松山",
     "富邦-嘉義",
     "富邦嘉義",
+    "永豐金-嘉義",
+    "兆豐-嘉義",
     "元大-土城永寧",
     "土城永寧",
     "永豐金-松山",
     "群益金鼎-大安",
     "富邦-建國",
+    "富邦-仁愛",
     "統一-虎尾",
     "凱基-虎尾",
     "富邦-虎尾",
     "元大-虎尾",
     "元富-城中",
+    "統一-敦南",
+    "國票-安和",
 ]
 
 DEFAULT_SHORT_SWING_BRANCHES: List[str] = [
@@ -722,7 +727,7 @@ def analyze_five_pillars(
     exonerated_items: List[Dict[str, Any]] = []
     nd_net_lots = 0
 
-    for rank, row in enumerate(buy_1d[:10]):
+    for rank, row in enumerate(buy_1d):
         if row.net_lots <= 0:
             continue
         beh = behavior_by_branch.get(row.branch_name)
@@ -944,9 +949,65 @@ def analyze_five_pillars(
         retail_label = "中性"
         retail_note = "四大散戶指標分點無顯著單邊失衡"
 
+    # ------------------------------------------------------------------
+    # Cluster Alerts: Flag when multiple branches of the SAME type appear together in Top ranks
+    # (Even if single-branch net share is modest, clustering is an important signal to inspect chips!)
+    # ------------------------------------------------------------------
+    cluster_alerts: List[Dict[str, Any]] = []
+    if len(nd_items) >= 2:
+        nd_names_list = [x["branch_name"] for x in nd_items[:4]]
+        cluster_alerts.append(
+            {
+                "kind": "NEXT_DAY_CLUSTER",
+                "level": "WARN",
+                "label": f"隔日沖群聚({len(nd_items)}家)",
+                "count": len(nd_items),
+                "branches": nd_names_list,
+                "note": f"買超前15大同時出現 {len(nd_items)} 家隔日沖分點（{'、'.join(nd_names_list)}），建議盤後留意隔日開盤倒貨風險",
+            }
+        )
+    if len(intraday_items) >= 3:
+        in_names_list = [x["branch_name"] for x in intraday_items[:4]]
+        cluster_alerts.append(
+            {
+                "kind": "INTRADAY_CLUSTER",
+                "level": "WARN",
+                "label": f"短沖群聚({len(intraday_items)}家)",
+                "count": len(intraday_items),
+                "branches": in_names_list,
+                "note": f"前15大同時有 {len(intraday_items)} 家高頻當沖/短沖分點進駐（{'、'.join(in_names_list)}），短線洗盤震盪恐加劇",
+            }
+        )
+    top10_retail_buys = [x for x in retail_buy_1d if int(x.get("rank", 99)) <= 10]
+    if len(top10_retail_buys) >= 2:
+        rb_names_list = [x["branch_name"] for x in top10_retail_buys[:4]]
+        cluster_alerts.append(
+            {
+                "kind": "RETAIL_CLUSTER",
+                "level": "WARN",
+                "label": f"散戶群聚({len(top10_retail_buys)}家)",
+                "count": len(top10_retail_buys),
+                "branches": rb_names_list,
+                "note": f"買超前10大同時出現 {len(top10_retail_buys)} 家四大散戶指標（{'、'.join(rb_names_list)}），留意散戶追價籌碼凌亂",
+            }
+        )
+    if len(swing_items) >= 3 and (conc_5d is None or conc_5d >= 0.02):
+        sw_names_list = [x["branch_name"] for x in swing_items[:4]]
+        cluster_alerts.append(
+            {
+                "kind": "SWING_CLUSTER",
+                "level": "POSITIVE",
+                "label": f"波段主力群聚({len(swing_items)}家)",
+                "count": len(swing_items),
+                "branches": sw_names_list,
+                "note": f"跨5D/20D同時有 {len(swing_items)} 家波段主力連續買超（{'、'.join(sw_names_list)}），籌碼偏向中線鎖定",
+            }
+        )
+
     return {
         "as_of_date": trade_date,
         "windows_fetched": sorted(window_tables.keys()),
+        "cluster_alerts": cluster_alerts,
         "next_day": {
             "ratio": nd_ratio,
             "net_lots": nd_net_lots,

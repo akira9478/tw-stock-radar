@@ -686,6 +686,11 @@ class BrokerWebBranchCollector(BaseBranchCollector):
         if geo_buyers and not profile["geo"].get("is_taipei_core"):
             gb = "、".join(g["branch_name"] for g in geo_buyers[:2])
             note_parts.append(f"地緣分點({gb})買超")
+        for ca in (profile.get("cluster_alerts") or []):
+            if ca.get("level") == "WARN":
+                note_parts.append(str(ca.get("label", "")))
+                if status in ("HEALTHY", "NEUTRAL") and ca.get("kind") == "NEXT_DAY_CLUSTER":
+                    status = "CAUTION"
         if retail_level == "WASH_OUT":
             note_parts.append("散戶指標分點賣出洗盤")
         elif retail_level == "WATCH_BUY":

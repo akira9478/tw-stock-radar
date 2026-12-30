@@ -343,6 +343,11 @@ class StrategyRunner:
                 geo_info = bp.get("geo") or {}
                 if geo_info.get("buyers") and not geo_info.get("is_taipei_core") and "地緣分點買超" not in signal.warnings:
                     signal.warnings.append("地緣分點買超")
+                for ca in (bp.get("cluster_alerts") or []):
+                    if ca.get("level") == "WARN":
+                        c_lbl = str(ca.get("label") or "").strip()
+                        if c_lbl and c_lbl not in signal.warnings:
+                            signal.warnings.append(c_lbl)
 
             # Limit-up watch strategy:
             # - Without real/mock broker branch data, never emit a standalone SHORT row;

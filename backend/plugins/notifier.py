@@ -121,9 +121,20 @@ def _format_chip_brief(chip: Dict[str, Any]) -> tuple[str, str]:
         if geo.get("buyers") and not geo.get("is_taipei_core"):
             parts.append("地緣買")
 
+        for ca in (bp.get("cluster_alerts") or []):
+            if ca.get("level") == "WARN":
+                k = str(ca.get("kind") or "")
+                if k == "NEXT_DAY_CLUSTER" and not any("隔日沖群聚" in x for x in parts):
+                    parts.append(f"隔日群聚{ca.get('count', 2)}家!")
+                elif k == "INTRADAY_CLUSTER" and not any("短沖群聚" in x for x in parts):
+                    parts.append(f"短沖群聚{ca.get('count', 3)}家!")
+                elif k == "RETAIL_CLUSTER" and not any("散戶" in x for x in parts):
+                    parts.append(f"散戶群聚{ca.get('count', 2)}家!")
+
     nd = chip.get("next_day_trader_ratio")
     if nd is not None:
-        parts.append(f"隔日{float(nd) * 100:.0f}%")
+        nd_pct = float(nd) * 100.0
+        parts.append(f"隔日{nd_pct:.1f}%" if 0 < nd_pct < 10.0 else f"隔日{nd_pct:.0f}%")
 
     tdcc_400 = chip.get("tdcc_400_plus_pct")
     if tdcc_400 is not None:

@@ -977,9 +977,21 @@
           '<span class="tag ' + rBadgeCls + '" style="margin-bottom:0.2rem;">' + rIcon + escapeHtml(retObj.label || "中性") + '</span><br>' +
           '<span style="color:var(--text-muted);">' + escapeHtml(retObj.note || "") + '</span>';
 
+        const clusterAlerts = Array.isArray(bp.cluster_alerts) ? bp.cluster_alerts : [];
+        const clusterHtml = clusterAlerts.length
+          ? '<div style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-bottom:0.45rem;">' +
+              clusterAlerts.map(function (ca) {
+                const cCls = ca.level === "WARN" ? "tag-warn" : (ca.level === "POSITIVE" ? "tag-ok" : "");
+                const prefix = ca.level === "WARN" ? "[注意] " : "";
+                return '<span class="tag ' + cCls + '" title="' + escapeHtml(ca.note || "") + '">' + prefix + escapeHtml(ca.label || "") + '</span>';
+              }).join("") +
+            '</div>'
+          : '';
+
         branchPortraitHtml =
           '<div class="branch-portrait-box">' +
             '<div class="branch-portrait-head">五維分點畫像（1D / 5D / 20D ＋ 本股行為驗證）</div>' +
+            clusterHtml +
             '<div class="branch-portrait-grid">' +
               '<div class="bp-cell"><div class="k">1. 隔日沖（行為驗證）</div><div class="v">' + ndDetail + '</div></div>' +
               '<div class="bp-cell"><div class="k">2. 當沖分點</div><div class="v">' + intraDetail + '</div></div>' +
