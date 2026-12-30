@@ -86,9 +86,15 @@ def render_diagnosis_chart(
     )
     ax_hdr.add_patch(hdr_box)
 
+    # Market color convention: TW = Red Up / Green Down; US = Green Up / Red Down
+    is_us = bool(diag.get("is_us", False))
+    up_color = TW_GREEN if is_us else TW_RED
+    down_color = TW_RED if is_us else TW_GREEN
+    color_convention_note = "美股慣例：綠漲紅跌" if is_us else "台股慣例：紅漲綠跌"
+
     # Title + Price + Verdict Pill
-    price_color = TW_RED if diag["change_pct"] > 0 else (TW_GREEN if diag["change_pct"] < 0 else TEXT_MAIN)
-    live_badge = " [盤中即時]" if diag["is_intraday"] else f" [{diag['trade_date']}]"
+    price_color = up_color if diag["change_pct"] > 0 else (down_color if diag["change_pct"] < 0 else TEXT_MAIN)
+    live_badge = f" [盤中即時 {diag['trade_date']}]" if diag["is_intraday"] else f" [{diag['trade_date']}]"
     ax_hdr.text(
         0.018, 0.74,
         f"{sym} {name}",
@@ -162,14 +168,18 @@ def render_diagnosis_chart(
         ax_price.plot(xs[valid_bb], df.loc[valid_bb, "bb_upper"], color=MA20_COLOR, lw=0.9, ls="--", alpha=0.55, label="布林上下軌(±2σ)")
         ax_price.plot(xs[valid_bb], df.loc[valid_bb, "bb_lower"], color=MA20_COLOR, lw=0.9, ls="--", alpha=0.55)
 
-    # Candlesticks
+    # Candlesticks (handle flat open==close using previous close so limit-down days paint down!)
     bar_w = 0.62
+    candle_colors = []
     for i in range(n):
         o = float(df["open"].iloc[i])
         h = float(df["high"].iloc[i])
         l = float(df["low"].iloc[i])
         c = float(df["close"].iloc[i])
-        col = TW_RED if c >= o else TW_GREEN
+        prev_c = float(df["close"].iloc[i - 1]) if i > 0 else o
+        is_up = (c > o) or (c == o and c >= prev_c)
+        col = up_color if is_up else down_color
+        candle_colors.append(col)
         ax_price.plot([i, i], [l, h], color=col, lw=1.0, zorder=2)
         body_lo = min(o, c)
         body_h = max(abs(c - o), (h - l) * 0.02, 0.05)
@@ -204,11 +214,10 @@ def render_diagnosis_chart(
     ax_price.set_ylabel("股價", color=TEXT_MUTED, fontsize=9.5)
 
     # Volume Subplot (in lots = shares/1000 for TW, raw K/M for US)
-    vol_div = 1000.0 if not diag["is_us"] else 1_000_000.0
-    vol_unit = "張" if not diag["is_us"] else "M股"
+    vol_div = 1000.0 if not is_us else 1_000_000.0
+    vol_unit = "張" if not is_us else "M股"
     vols = df["volume"].astype(float) / vol_div
-    vol_colors = [TW_RED if float(df["close"].iloc[i]) >= float(df["open"].iloc[i]) else TW_GREEN for i in range(n)]
-    ax_vol.bar(xs, vols, width=0.62, color=vol_colors, alpha=0.78, zorder=2)
+    ax_vol.bar(xs, vols, width=0.62, color=candle_colors, alpha=0.78, zorder=2)
     if df["vol_ma20"].notna().any():
         ax_vol.plot(xs, df["vol_ma20"] / vol_div, color=VOL_MA_COLOR, lw=1.2, label="20日均量", zorder=3)
     ax_vol.grid(True, color=BORDER, lw=0.5, alpha=0.5)
@@ -236,9 +245,12 @@ def render_diagnosis_chart(
         f"操作提示：{first_act}",
         fontsize=9.5, color="#e6edf3", fontweight="bold",
     )
+    br_src_txt = chips["broker_source"]
+    if chips.get("broker_date") and chips["broker_date"] != diag["trade_date"]:
+        br_src_txt = f"{br_src_txt} ({chips['broker_date']})"
     fig.text(
         0.03, 0.008,
-        f"tw-stock-radar/bot (A版規則引擎) · 分點來源：{chips['broker_source']} · 快取資料與圖檔將於 30 天後自動清除",
+        f"tw-stock-radar/bot (A版規則引擎 · {color_convention_note}) · 分點來源：{br_src_txt} · 快取資料與圖檔將於 30 天後自動清除",
         fontsize=8.2, color=TEXT_MUTED,
     )
 

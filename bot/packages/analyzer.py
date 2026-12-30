@@ -211,10 +211,8 @@ def analyze_stock_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
     market_state = str(live_q.get("market_state") or "").upper()
     is_intraday = market_state in ("REGULAR", "PRE", "POST")
     price = live_price if (live_price and live_price > 0) else last_bar_close
-    if live_price and live_q.get("change_pct") is not None:
-        change_pct = float(live_q["change_pct"])
-    else:
-        change_pct = round(((price - prev_bar_close) / prev_bar_close) * 100.0, 2) if prev_bar_close > 0 else 0.0
+    # Always compute daily change against the true prior trading bar's close
+    change_pct = round(((price - prev_bar_close) / prev_bar_close) * 100.0, 2) if prev_bar_close > 0 else 0.0
 
     # Technical indicator series on DataFrame
     df["ma5"] = df["close"].rolling(5).mean()
@@ -307,20 +305,32 @@ def analyze_stock_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
     f_lots: Optional[int] = None
     t_lots: Optional[int] = None
     d_lots: Optional[int] = None
+    inst_date: Optional[str] = None
     trust_streak = 0
     short_margin_ratio: Optional[float] = None
     if not is_us and "foreign_net" in df.columns:
-        raw_f = int(df["foreign_net"].iloc[-1] or 0)
-        raw_t = int(df["trust_net"].iloc[-1] or 0)
-        raw_d = int(df["dealer_net"].iloc[-1] or 0)
-        if not (raw_f == 0 and raw_t == 0 and raw_d == 0):
-            f_lots = int(round(raw_f / 1000.0))
-            t_lots = int(round(raw_t / 1000.0))
-            d_lots = int(round(raw_d / 1000.0))
-        trust_streak = _calc_trust_streak(df["trust_net"])
-        smr = _safe_float(df["short_margin_ratio"].iloc[-1])
-        if smr and smr > 0:
-            short_margin_ratio = round(smr, 1)
+        # Check latest bar first; if today was fetched via Yahoo before 18:00 sync, fall back to prior bar
+        for offset in (1, 2):
+            if len(df) < offset:
+                break
+            row_i = df.iloc[-offset]
+            raw_f = int(row_i["foreign_net"] or 0)
+            raw_t = int(row_i["trust_net"] or 0)
+            raw_d = int(row_i["dealer_net"] or 0)
+            if not (raw_f == 0 and raw_t == 0 and raw_d == 0):
+                f_lots = int(round(raw_f / 1000.0))
+                t_lots = int(round(raw_t / 1000.0))
+                d_lots = int(round(raw_d / 1000.0))
+                inst_date = str(row_i["trade_date"])
+                trust_streak = _calc_trust_streak(df["trust_net"].iloc[: len(df) - offset + 1])
+                break
+        for offset in (1, 2):
+            if len(df) < offset:
+                break
+            smr = _safe_float(df["short_margin_ratio"].iloc[-offset])
+            if smr and smr > 0:
+                short_margin_ratio = round(smr, 1)
+                break
 
     # Fundamentals & Event Radar
     rev = bundle.get("revenue")
@@ -514,6 +524,7 @@ def analyze_stock_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
             "foreign_lots": f_lots,
             "trust_lots": t_lots,
             "dealer_lots": d_lots,
+            "inst_date": inst_date,
             "trust_streak": trust_streak,
             "short_margin_ratio": short_margin_ratio,
             "main_1": m1,
@@ -524,6 +535,7 @@ def analyze_stock_bundle(bundle: Dict[str, Any]) -> Dict[str, Any]:
             "intraday_names": intra_names,
             "retail_buy_names": retail_names,
             "broker_source": broker_source,
+            "broker_date": broker.get("broker_date"),
             "tdcc": tdcc,
             "turnover_days_20d": turnover_days,
         },
@@ -597,14 +609,16 @@ def format_telegram_report(diag: Dict[str, Any]) -> Tuple[str, str]:
             t_str = f"（連買{chips['trust_streak']}天）" if chips["trust_streak"] >= 2 else (
                 f"（連賣{abs(chips['trust_streak'])}天）" if chips["trust_streak"] <= -2 else ""
             )
+            inst_d_tag = f" [{chips['inst_date']}]" if (chips.get("inst_date") and chips["inst_date"] != diag["trade_date"]) else ""
             lines.append(
-                f"• 三大法人：外資 {chips['foreign_lots']:+,d} / 投信 {chips['trust_lots']:+,d}{t_str} / 自營 {chips['dealer_lots']:+,d} 張"
+                f"• 三大法人{inst_d_tag}：外資 {chips['foreign_lots']:+,d} / 投信 {chips['trust_lots']:+,d}{t_str} / 自營 {chips['dealer_lots']:+,d} 張"
             )
         else:
             lines.append("• 三大法人：尚未取得今日法人明細")
 
+        br_d_tag = f" · {chips['broker_date']}" if (chips.get("broker_date") and chips["broker_date"] != diag["trade_date"]) else ""
         lines.append(
-            f"• 主力集中度：主1 {_fmt_num(chips['main_1'], 1, True, '%')} / 主5 {_fmt_num(chips['main_5'], 1, True, '%')} / 主10 {_fmt_num(chips['main_10'], 1, True, '%')}（來源：{chips['broker_source']}）"
+            f"• 主力集中度：主1 {_fmt_num(chips['main_1'], 1, True, '%')} / 主5 {_fmt_num(chips['main_5'], 1, True, '%')} / 主10 {_fmt_num(chips['main_10'], 1, True, '%')}（來源：{chips['broker_source']}{br_d_tag}）"
         )
         nd_who = f" ({', '.join(chips['next_day_names'][:3])})" if chips["next_day_names"] else ""
         lines.append(f"• 隔日沖佔比：{_fmt_num(chips['next_day_ratio'], 1, False, '%')}{nd_who}")

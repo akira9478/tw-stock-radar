@@ -26,9 +26,19 @@ from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
+
+
+def _market_tz(is_us: bool) -> dt.tzinfo:
+    if is_us:
+        try:
+            return ZoneInfo("America/New_York")
+        except Exception:
+            return dt.timezone(dt.timedelta(hours=-5))
+    return dt.timezone(dt.timedelta(hours=8))
 
 logger = logging.getLogger(__name__)
 
@@ -408,6 +418,8 @@ class BotDataHub:
         live_quote: Optional[Dict[str, Any]] = None
         if do_quote:
             live_quote = self._fetch_yahoo_live_quote(sym, market=market, is_us=is_us)
+            if live_quote:
+                df = self._merge_recent_bars_into_df(df, live_quote, sym)
 
         trade_date = str(df["trade_date"].iloc[-1]) if not df.empty else dt.date.today().isoformat()
         themes: List[str] = []
@@ -422,6 +434,7 @@ class BotDataHub:
             "main_1": None, "main_5": None, "main_10": None,
             "next_day_ratio": None, "next_day_names": [],
             "intraday_names": [], "retail_buy_names": [], "source": "none",
+            "broker_date": None,
         }
 
         if not is_us:
@@ -502,19 +515,33 @@ class BotDataHub:
                         pass
 
             # 4. Broker branches: radar_db -> xiaoge_db -> bot_cache -> live Sysjust fetch
-            vol_windows = {
-                1: int(df["volume"].iloc[-1]) if not df.empty else 0,
-                5: int(df["volume"].tail(5).sum()) if not df.empty else 0,
-                10: int(df["volume"].tail(10).sum()) if not df.empty else 0,
-            }
-            loaded_br = self._load_existing_broker_metrics(sym, trade_date, vol_windows)
-            if loaded_br:
-                broker_metrics = loaded_br
-            elif do_branch and not df.empty:
-                dates_asc = df["trade_date"].astype(str).tolist()
-                live_br = self._fetch_live_broker_branches(sym, trade_date, dates_asc, vol_windows)
-                if live_br:
-                    broker_metrics = live_br
+            # If today's broker table isn't released yet (before ~18:00), gracefully fall back to prior trading day
+            dates_asc = df["trade_date"].astype(str).tolist() if not df.empty else []
+            candidate_br_dates = [trade_date]
+            if len(dates_asc) >= 2 and dates_asc[-2] != trade_date:
+                candidate_br_dates.append(dates_asc[-2])
+
+            for br_d in candidate_br_dates:
+                sub_df = df[df["trade_date"] <= br_d]
+                if sub_df.empty:
+                    continue
+                vol_windows = {
+                    1: int(sub_df["volume"].iloc[-1]),
+                    5: int(sub_df["volume"].tail(5).sum()),
+                    10: int(sub_df["volume"].tail(10).sum()),
+                }
+                loaded_br = self._load_existing_broker_metrics(sym, br_d, vol_windows)
+                if loaded_br:
+                    loaded_br["broker_date"] = br_d
+                    broker_metrics = loaded_br
+                    break
+                if do_branch:
+                    sub_dates = sub_df["trade_date"].astype(str).tolist()
+                    live_br = self._fetch_live_broker_branches(sym, br_d, sub_dates, vol_windows)
+                    if live_br:
+                        live_br["broker_date"] = br_d
+                        broker_metrics = live_br
+                        break
 
         return {
             "meta": meta,
@@ -587,11 +614,12 @@ class BotDataHub:
         return [f"{symbol}.TW", f"{symbol}.TWO"]
 
     def _fetch_yahoo_live_quote(self, symbol: str, market: str, is_us: bool) -> Optional[Dict[str, Any]]:
+        tz = _market_tz(is_us)
         for yt in self._yahoo_ticker_candidates(symbol, market, is_us):
             try:
                 resp = requests.get(
                     f"https://query1.finance.yahoo.com/v8/finance/chart/{yt}",
-                    params={"range": "5d", "interval": "1d"},
+                    params={"range": "15d", "interval": "1d"},
                     headers=_HEADERS,
                     timeout=10,
                 )
@@ -600,27 +628,135 @@ class BotDataHub:
                 res_list = ((resp.json().get("chart") or {}).get("result")) or []
                 if not res_list:
                     continue
-                meta = res_list[0].get("meta") or {}
+                r0 = res_list[0]
+                meta = r0.get("meta") or {}
+                ts_list = r0.get("timestamp") or []
+                q0 = ((r0.get("indicators") or {}).get("quote") or [{}])[0]
+                opens, highs, lows, closes, vols = (
+                    q0.get("open") or [], q0.get("high") or [], q0.get("low") or [],
+                    q0.get("close") or [], q0.get("volume") or [],
+                )
+                recent_bars: List[Dict[str, Any]] = []
+                by_date: Dict[str, Dict[str, Any]] = {}
+                for idx, ts in enumerate(ts_list):
+                    c = closes[idx] if idx < len(closes) else None
+                    if c is None or float(c) <= 0:
+                        continue
+                    d_iso = dt.datetime.fromtimestamp(int(ts), tz=tz).strftime("%Y-%m-%d")
+                    o = float(opens[idx]) if idx < len(opens) and opens[idx] is not None else float(c)
+                    h = float(highs[idx]) if idx < len(highs) and highs[idx] is not None else float(c)
+                    l = float(lows[idx]) if idx < len(lows) and lows[idx] is not None else float(c)
+                    v = int(vols[idx]) if idx < len(vols) and vols[idx] is not None else 0
+                    by_date[d_iso] = {
+                        "trade_date": d_iso,
+                        "open": round(o, 2),
+                        "high": round(h, 2),
+                        "low": round(l, 2),
+                        "close": round(float(c), 2),
+                        "volume": v,
+                    }
+                recent_bars = [by_date[k] for k in sorted(by_date.keys())]
+
                 price = _to_float_opt(meta.get("regularMarketPrice"))
-                prev_close = _to_float_opt(meta.get("chartPreviousClose") or meta.get("previousClose"))
+                if (not price or price <= 0) and recent_bars:
+                    price = float(recent_bars[-1]["close"])
                 if not price or price <= 0:
                     continue
-                chg_pct = round(((price - prev_close) / prev_close) * 100.0, 2) if prev_close and prev_close > 0 else 0.0
-                vol = int(meta.get("regularMarketVolume") or 0)
+
+                rmt = meta.get("regularMarketTime")
+                quote_date = (
+                    dt.datetime.fromtimestamp(int(rmt), tz=tz).strftime("%Y-%m-%d")
+                    if rmt
+                    else (recent_bars[-1]["trade_date"] if recent_bars else dt.datetime.now(tz).strftime("%Y-%m-%d"))
+                )
+                # Always derive previous close from actual prior trading bar (NOT chartPreviousClose from 15d ago!)
+                if len(recent_bars) >= 2:
+                    prev_close = float(recent_bars[-2]["close"])
+                else:
+                    prev_close = _to_float_opt(meta.get("previousClose") or meta.get("chartPreviousClose")) or price
+
+                chg_pct = round(((price - prev_close) / prev_close) * 100.0, 2) if prev_close > 0 else 0.0
+                vol = int(meta.get("regularMarketVolume") or (recent_bars[-1]["volume"] if recent_bars else 0))
                 return {
                     "yahoo_symbol": yt,
+                    "quote_date": quote_date,
                     "price": round(price, 2),
-                    "prev_close": round(prev_close, 2) if prev_close else round(price, 2),
+                    "prev_close": round(prev_close, 2),
                     "change_pct": chg_pct,
                     "volume": vol,
                     "market_state": str(meta.get("marketState") or ""),
+                    "recent_bars": recent_bars,
                 }
             except Exception:
                 continue
         return None
 
+    def _merge_recent_bars_into_df(
+        self, df: pd.DataFrame, live_quote: Dict[str, Any], symbol: str
+    ) -> pd.DataFrame:
+        recent_bars = live_quote.get("recent_bars") or []
+        if not recent_bars:
+            return df
+
+        now_ts = dt.datetime.now().isoformat(timespec="seconds")
+        cache_rows = []
+        existing_dates = set(df["trade_date"].astype(str).tolist()) if not df.empty else set()
+        append_rows: List[Dict[str, Any]] = []
+
+        for bar in recent_bars:
+            d = str(bar["trade_date"])
+            cache_rows.append(
+                (symbol, d, bar["open"], bar["high"], bar["low"], bar["close"], int(bar["volume"]), now_ts)
+            )
+            if d not in existing_dates:
+                append_rows.append(
+                    {
+                        "trade_date": d,
+                        "open": float(bar["open"]),
+                        "high": float(bar["high"]),
+                        "low": float(bar["low"]),
+                        "close": float(bar["close"]),
+                        "volume": int(bar["volume"]),
+                        "turnover": round(float(bar["close"]) * int(bar["volume"]), 1),
+                        "change_pct": 0.0,
+                        "foreign_net": 0,
+                        "trust_net": 0,
+                        "dealer_net": 0,
+                        "short_margin_ratio": 0.0,
+                    }
+                )
+
+        if cache_rows:
+            try:
+                with self._connect_cache() as conn:
+                    conn.executemany(
+                        "INSERT OR REPLACE INTO live_kline_cache (symbol, trade_date, open, high, low, close, volume, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        cache_rows,
+                    )
+            except Exception:
+                pass
+
+        if append_rows:
+            add_df = pd.DataFrame(append_rows)
+            df = pd.concat([df, add_df], ignore_index=True) if not df.empty else add_df
+            df = df.drop_duplicates(subset=["trade_date"], keep="last").sort_values("trade_date").reset_index(drop=True)
+
+        # Keep latest bar aligned with live regularMarketPrice if dates match
+        q_date = str(live_quote.get("quote_date") or "")
+        q_price = _to_float_opt(live_quote.get("price"))
+        q_vol = int(live_quote.get("volume") or 0)
+        if not df.empty and q_date and q_price and str(df["trade_date"].iloc[-1]) == q_date:
+            idx = df.index[-1]
+            df.at[idx, "close"] = round(q_price, 2)
+            df.at[idx, "high"] = round(max(float(df.at[idx, "high"]), q_price), 2)
+            df.at[idx, "low"] = round(min(float(df.at[idx, "low"]), q_price), 2) if float(df.at[idx, "low"]) > 0 else round(q_price, 2)
+            if q_vol > int(df.at[idx, "volume"] or 0):
+                df.at[idx, "volume"] = q_vol
+        return df
+
     def _fetch_and_cache_yahoo_kline(self, symbol: str, market: str, is_us: bool) -> pd.DataFrame:
         now_ts = dt.datetime.now().isoformat(timespec="seconds")
+        tz = _market_tz(is_us)
         for yt in self._yahoo_ticker_candidates(symbol, market, is_us):
             try:
                 resp = requests.get(
@@ -646,7 +782,7 @@ class BotDataHub:
                     c = closes[idx] if idx < len(closes) else None
                     if c is None or float(c) <= 0:
                         continue
-                    d_iso = dt.datetime.fromtimestamp(int(ts), tz=dt.timezone(dt.timedelta(hours=8))).strftime("%Y-%m-%d")
+                    d_iso = dt.datetime.fromtimestamp(int(ts), tz=tz).strftime("%Y-%m-%d")
                     o = float(opens[idx]) if idx < len(opens) and opens[idx] is not None else float(c)
                     h = float(highs[idx]) if idx < len(highs) and highs[idx] is not None else float(c)
                     l = float(lows[idx]) if idx < len(lows) and lows[idx] is not None else float(c)
