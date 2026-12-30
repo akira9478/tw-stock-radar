@@ -231,6 +231,19 @@ CREATE TABLE IF NOT EXISTS stock_futures_daily (
 );
 CREATE INDEX IF NOT EXISTS idx_sfut_date ON stock_futures_daily(trade_date);
 
+CREATE TABLE IF NOT EXISTS xiaoge_broker_cache (
+    symbol TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    main_1 REAL,
+    main_5 REAL,
+    main_10 REAL,
+    next_day_ratio REAL,
+    next_day_names_json TEXT NOT NULL DEFAULT '[]',
+    retail_buy_names_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (symbol, trade_date)
+);
+
 CREATE TABLE IF NOT EXISTS xiaoge_checkpoints (
     task_key TEXT PRIMARY KEY,
     last_date TEXT NOT NULL,
@@ -408,3 +421,57 @@ class XiaogeLocalDB:
                 (trade_date,),
             ).fetchall()
         return {str(r["symbol"]): dict(r) for r in rows}
+
+    def get_cached_broker_metrics(self, symbol: str, trade_date: str) -> Optional[Dict[str, Any]]:
+        import json
+
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM xiaoge_broker_cache WHERE symbol=? AND trade_date=?",
+                (symbol, trade_date),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "main_1": row["main_1"],
+            "main_5": row["main_5"],
+            "main_10": row["main_10"],
+            "main_20": None,
+            "next_day_ratio": row["next_day_ratio"],
+            "next_day_names": json.loads(str(row["next_day_names_json"] or "[]")),
+            "retail_buy_names": json.loads(str(row["retail_buy_names_json"] or "[]")),
+        }
+
+    def upsert_cached_broker_metrics(self, symbol: str, trade_date: str, metrics: Dict[str, Any]) -> None:
+        import json
+
+        ts = dt.datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO xiaoge_broker_cache (
+                    symbol, trade_date, main_1, main_5, main_10,
+                    next_day_ratio, next_day_names_json, retail_buy_names_json, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(symbol, trade_date) DO UPDATE SET
+                    main_1=excluded.main_1,
+                    main_5=excluded.main_5,
+                    main_10=excluded.main_10,
+                    next_day_ratio=excluded.next_day_ratio,
+                    next_day_names_json=excluded.next_day_names_json,
+                    retail_buy_names_json=excluded.retail_buy_names_json,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    symbol,
+                    trade_date,
+                    metrics.get("main_1"),
+                    metrics.get("main_5"),
+                    metrics.get("main_10"),
+                    metrics.get("next_day_ratio"),
+                    json.dumps(metrics.get("next_day_names") or [], ensure_ascii=False),
+                    json.dumps(metrics.get("retail_buy_names") or [], ensure_ascii=False),
+                    ts,
+                ),
+            )

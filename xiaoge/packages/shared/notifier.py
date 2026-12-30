@@ -156,9 +156,10 @@ class XiaogeNotifier:
                 m5 = p.get("main_5")
                 m_col = COL_UP if (m5 is not None and float(m5) > 0) else (COL_DOWN if (m5 is not None and float(m5) < 0) else TXT_MUTED)
                 vr = float(p.get("vol_ratio_20", 0.0))
-                st_txt = f"{vr:.1f}x · {p.get('season', '')}({float(p.get('stage', 0)):.1f})"
+                bb_st = float(p.get("bb_stage", p.get("stage", 0.0)))
+                st_txt = f"{vr:.1f}x · {p.get('season', '')}(位{bb_st:+.1f})"
                 if p.get("dividend_yield") and "春天" in sl:
-                    st_txt = f"殖{p['dividend_yield']:.1f}% · {p.get('season', '')}({float(p.get('stage', 0)):.1f})"
+                    st_txt = f"殖{p['dividend_yield']:.1f}% · 春天(位{bb_st:+.1f})"
                 hint = str(p.get("card_hint", ""))
                 h_col = COL_WARN if ("勿" in hint or "等" in hint) else COL_DOWN
 

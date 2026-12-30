@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import random
 import re
+import time
+from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -17,6 +20,22 @@ import requests
 from packages.shared.db_bridge import XiaogeLocalDB
 
 logger = logging.getLogger(__name__)
+
+SYSJUST_MIRRORS: List[str] = [
+    "https://djinfo.cathaysec.com.tw",
+    "https://fubon-ebrokerdj.fbs.com.tw",
+    "https://concords.moneydj.com",
+]
+
+_NEXT_DAY_KEYWORDS = (
+    "凱基-台北", "凱基台北", "凱基-松山", "凱基松山", "富邦-嘉義", "富邦嘉義",
+    "永豐金-嘉義", "兆豐-嘉義", "土城永寧", "永豐金-松山", "群益金鼎-大安",
+    "富邦-建國", "富邦-仁愛", "虎尾", "元富-城中", "統一-敦南", "國票-安和",
+)
+_RETAIL_EXACT = {
+    "國泰", "國泰證券", "國泰-綜合", "國泰綜合", "國泰-敦南", "國泰敦南", "國泰-館前",
+    "新光", "新光證券", "永豐金", "永豐金證券", "永豐金-敦南", "玉山", "玉山證券",
+}
 
 TWSE_BWIBBU_URL = "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL"
 TPEX_PERATIO_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis"
@@ -292,3 +311,194 @@ def sync_taifex_stock_futures(xdb: XiaogeLocalDB, trade_date: str, force: bool =
         xdb.set_checkpoint("stock_futures", trade_date)
         logger.info("Synced %d TAIFEX single-stock futures closing records", written)
     return {"written": written, "skipped": 0}
+
+
+# ----------------------------------------------------------------------
+# Standalone Polite Sysjust Broker Fetcher (1D / 5D / 10D for Xiaoge picks)
+# ----------------------------------------------------------------------
+class _SimpleTableParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._in_tr = False
+        self._in_td = False
+        self._cells: List[str] = []
+        self._buf: List[str] = []
+        self.rows: List[List[str]] = []
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        if t == "tr":
+            self._in_tr = True
+            self._cells = []
+        elif t in ("td", "th") and self._in_tr:
+            self._in_td = True
+            self._buf = []
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in ("td", "th") and self._in_td:
+            self._in_td = False
+            txt = re.sub(r"\s+", " ", "".join(self._buf).replace("\xa0", " ")).strip()
+            self._cells.append(txt)
+        elif t == "tr" and self._in_tr:
+            self._in_tr = False
+            if self._cells:
+                self.rows.append(self._cells)
+
+    def handle_data(self, data: str) -> None:
+        if self._in_td:
+            self._buf.append(data)
+
+
+def _parse_zco_summary(html: str) -> Optional[Dict[str, Any]]:
+    parser = _SimpleTableParser()
+    parser.feed(html)
+    buy_rows: List[Tuple[str, int]] = []
+    sell_rows: List[Tuple[str, int]] = []
+    seen_b: set[str] = set()
+    seen_s: set[str] = set()
+    tot_b: Optional[int] = None
+    tot_s: Optional[int] = None
+    side = ""
+    bad = ("買超券商", "賣超券商", "合計", "買進", "賣出", "差額", "佔成交", "主力", "日期", "券商名稱", "單位")
+
+    def _ok_name(n: str) -> bool:
+        return bool(n and len(n) <= 24 and not any(b in n for b in bad) and re.search(r"[\u4e00-\u9fffA-Za-z]", n))
+
+    for cells in parser.rows:
+        joined = " ".join(cells)
+        if "買超券商" in joined and "賣超券商" not in joined:
+            side = "BUY"
+            continue
+        if "賣超券商" in joined and "買超券商" not in joined:
+            side = "SELL"
+            continue
+        if "合計買超" in joined or "合計賣超" in joined:
+            for idx, txt in enumerate(cells):
+                if "合計買超" in txt and idx + 1 < len(cells):
+                    v = _to_float_opt(cells[idx + 1])
+                    if v is not None:
+                        tot_b = abs(int(round(v)))
+                elif "合計賣超" in txt and idx + 1 < len(cells):
+                    v = _to_float_opt(cells[idx + 1])
+                    if v is not None:
+                        tot_s = abs(int(round(v)))
+            continue
+        if len(cells) >= 10:
+            ln, lb, ls, lnet = cells[0], _to_float_opt(cells[1]), _to_float_opt(cells[2]), _to_float_opt(cells[3])
+            if _ok_name(ln) and lb is not None and ls is not None and ln not in seen_b:
+                nv = int(round(lnet if lnet is not None else (lb - ls)))
+                if nv > 0:
+                    seen_b.add(ln)
+                    buy_rows.append((ln, nv))
+            rn, rb, rs, rnet = cells[5], _to_float_opt(cells[6]), _to_float_opt(cells[7]), _to_float_opt(cells[8])
+            if _ok_name(rn) and rb is not None and rs is not None and rn not in seen_s:
+                nv = abs(int(round(rnet if rnet is not None else (rs - rb))))
+                if nv > 0:
+                    seen_s.add(rn)
+                    sell_rows.append((rn, nv))
+        elif 4 <= len(cells) <= 6 and side in ("BUY", "SELL"):
+            n, b, s, net = cells[0], _to_float_opt(cells[1]), _to_float_opt(cells[2]), _to_float_opt(cells[3])
+            if _ok_name(n) and b is not None and s is not None:
+                nv = abs(int(round(net if net is not None else (b - s))))
+                if side == "BUY" and n not in seen_b and nv > 0:
+                    seen_b.add(n)
+                    buy_rows.append((n, nv))
+                elif side == "SELL" and n not in seen_s and nv > 0:
+                    seen_s.add(n)
+                    sell_rows.append((n, nv))
+
+    if not buy_rows and not sell_rows:
+        return None
+    if tot_b is None:
+        tot_b = sum(v for _, v in buy_rows)
+    if tot_s is None:
+        tot_s = sum(v for _, v in sell_rows)
+    return {"buy_rows": buy_rows[:15], "sell_rows": sell_rows[:15], "tot_b": tot_b, "tot_s": tot_s}
+
+
+class XiaogeLiveBrokerFetcher:
+    """Fetches missing 1D / 5D / 10D broker concentration & next-day traders for Xiaoge's shortlisted picks."""
+
+    def __init__(self) -> None:
+        self._active_mirror: Optional[str] = None
+        self._dead_mirrors: set[str] = set()
+        self._session = requests.Session()
+        self._session.headers.update(_HEADERS)
+
+    def _fetch_window(self, symbol: str, start_date: str, end_date: str) -> Optional[Dict[str, Any]]:
+        alive = [m for m in SYSJUST_MIRRORS if m not in self._dead_mirrors]
+        if self._active_mirror and self._active_mirror in alive:
+            alive = [self._active_mirror] + [m for m in alive if m != self._active_mirror]
+        for base in alive:
+            time.sleep(random.uniform(1.0, 1.8))
+            url = f"{base}/z/zc/zco/zco.djhtm"
+            try:
+                resp = self._session.get(
+                    url,
+                    params={"a": symbol, "e": start_date, "f": end_date},
+                    headers={"Referer": f"{base}/z/zc/zco/zco_{symbol}.djhtm"},
+                    timeout=12,
+                )
+                resp.raise_for_status()
+                html = resp.content.decode("cp950", errors="replace")
+                if "買超券商" not in html and "賣超券商" not in html:
+                    continue
+                parsed = _parse_zco_summary(html)
+                if parsed:
+                    self._active_mirror = base
+                    return parsed
+            except Exception as exc:
+                if "NameResolutionError" in str(exc) or "Name or service not known" in str(exc):
+                    self._dead_mirrors.add(base)
+                continue
+        return None
+
+    def fetch_metrics(
+        self,
+        symbol: str,
+        trade_date: str,
+        trade_dates_asc: List[str],
+        vol_windows: Dict[int, int],
+    ) -> Optional[Dict[str, Any]]:
+        def _start_for(w: int) -> str:
+            if w <= 1:
+                return trade_date
+            if len(trade_dates_asc) >= w:
+                return trade_dates_asc[-w]
+            if trade_dates_asc:
+                return trade_dates_asc[0]
+            return trade_date
+
+        t1 = self._fetch_window(symbol, trade_date, trade_date)
+        if not t1:
+            return None
+        t5 = self._fetch_window(symbol, _start_for(5), trade_date)
+        t10 = self._fetch_window(symbol, _start_for(10), trade_date)
+
+        def _conc(tbl: Optional[Dict[str, Any]], w: int) -> Optional[float]:
+            if not tbl or vol_windows.get(w, 0) <= 0:
+                return None
+            vol_lots = max(1.0, vol_windows[w] / 1000.0)
+            return round(max(-95.0, min(95.0, ((tbl["tot_b"] - tbl["tot_s"]) / vol_lots) * 100.0)), 2)
+
+        nd_names: List[str] = []
+        nd_lots = 0
+        retail_names: List[str] = []
+        for bname, net_l in t1["buy_rows"]:
+            if any(kw in bname or kw.replace("-", "") in bname.replace("-", "") for kw in _NEXT_DAY_KEYWORDS):
+                nd_names.append(bname)
+                nd_lots += net_l
+            if bname in _RETAIL_EXACT or bname.replace("-", "") in _RETAIL_EXACT:
+                retail_names.append(bname)
+
+        vol1_lots = max(1.0, vol_windows.get(1, 0) / 1000.0)
+        return {
+            "main_1": _conc(t1, 1),
+            "main_5": _conc(t5, 5),
+            "main_10": _conc(t10, 10),
+            "main_20": None,
+            "next_day_ratio": round(min(95.0, (nd_lots / vol1_lots) * 100.0), 2),
+            "next_day_names": nd_names,
+            "retail_buy_names": retail_names,
+        }

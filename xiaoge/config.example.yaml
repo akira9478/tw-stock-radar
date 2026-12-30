@@ -37,6 +37,9 @@ scanner:
   # 信用與期貨門檻
   short_squeeze_ratio_pct: 30.0      # 券資比 >= 30% 軋空警戒
   futures_spread_alert_pct: 1.0      # 個股期貨逆價差 >= 1% 或顯著正價差
+  # 若小哥挑到的標的尚未在 tw_stock_radar.db 有今日分點，自動補抓 1D/5D/10D（存於 xiaoge.db）
+  auto_fetch_missing_branches: true
+  max_live_branch_fetch: 12
   max_picks_per_card: 14
 
 notifier:

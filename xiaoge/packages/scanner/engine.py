@@ -32,6 +32,7 @@ import pandas as pd
 
 from packages.shared.db_bridge import RadarReadOnlyDB, XiaogeLocalDB
 from .collectors import (
+    XiaogeLiveBrokerFetcher,
     sync_disposal_stocks,
     sync_insider_transfers,
     sync_taifex_stock_futures,
@@ -154,6 +155,8 @@ def _compute_features(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
     )
     is_trumpet = (up_slope > 0.15) and (lo_slope < -0.08)
     is_parallel_up = (0.05 <= up_slope <= 1.0) and (0.05 <= lo_slope <= 1.0) and (abs(up_slope - lo_slope) <= 0.35)
+    # Flat / non-expanding parallel band (for upper-band resistance short check)
+    is_parallel_flat = (not is_trumpet) and (abs(up_slope) <= 0.25) and (abs(lo_slope) <= 0.25) and (abs(up_slope - lo_slope) <= 0.25)
 
     # Floor & Ceiling bands (20MA-anchored extreme zones)
     floor_price = min(lower * 0.99, ma20 * 0.87)
@@ -168,20 +171,23 @@ def _compute_features(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
     bias_q = ((close - ma60) / ma60 * 100.0) if ma60 > 0 else 0.0
     bias_y = ((close - ma240) / ma240 * 100.0) if ma240 > 0 else 0.0
 
-    # 1-year high/low position (離高 / 離低 / 位階 0~10)
+    # Short-term Bollinger Stage ("小哥軟體位階": 0 = MA20, +10 = upper band +2σ, -10 = lower band -2σ)
+    bb_stage = round(((close - ma20) / max(1e-6, 2.0 * std20)) * 10.0, 1)
+
+    # 1-year high/low position (長線 52 週位階 0~10 + 離高 / 離低)
     lb = min(len(df), 240)
     hi_1y = float(h.tail(lb).max())
     lo_1y = float(l.tail(lb).min())
     off_high = round(close / hi_1y, 2) if hi_1y > 0 else 1.0
     from_low = round(close / lo_1y, 2) if lo_1y > 0 else 1.0
-    stage = round(((close - lo_1y) / max(1e-6, hi_1y - lo_1y)) * 10.0, 1)
+    year_stage = round(((close - lo_1y) / max(1e-6, hi_1y - lo_1y)) * 10.0, 1)
 
-    # Life cycle (春夏秋冬)
+    # Life cycle (長線四季：依年線/季線/月線 + 1年區間位階判定)
     if close < ma20 and ma20 < ma60:
         season = "冬天"
-    elif stage >= 7.0 and (bias_m >= 15.0 or ma20_slope <= 0.15):
+    elif year_stage >= 7.0 and (bias_m >= 15.0 or ma20_slope <= 0.15):
         season = "秋天"
-    elif stage < 4.5 and (close >= ma20 * 0.97 or ma20_slope >= -0.05):
+    elif year_stage < 4.5 and bias_y <= 10.0 and (close >= ma20 * 0.96 or ma20_slope >= -0.05):
         season = "春天"
     else:
         season = "夏天"
@@ -232,6 +238,8 @@ def _compute_features(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
         "bw_rank": round(bw_rank, 1),
         "is_trumpet": is_trumpet,
         "is_parallel_up": is_parallel_up,
+        "is_parallel_flat": is_parallel_flat,
+        "up_slope": round(up_slope, 3),
         "floor_price": round(floor_price, 2),
         "ceiling_price": round(ceiling_price, 2),
         "bias_m": round(bias_m, 1),
@@ -239,7 +247,9 @@ def _compute_features(df: pd.DataFrame) -> Optional[Dict[str, Any]]:
         "bias_y": round(bias_y, 1),
         "off_high": off_high,
         "from_low": from_low,
-        "stage": stage,
+        "bb_stage": bb_stage,
+        "stage": bb_stage,
+        "year_stage": year_stage,
         "season": season,
         "is_new_high": is_new_high,
         "trust_net_lots": int(round(trust_vals[-1] / 1000.0)),
@@ -332,6 +342,11 @@ def run_xiaoge_scanner(
 
     for sym, (meta, f) in feat_cache.items():
         b_metrics = radar_db.get_broker_window_metrics(sym, trade_date, f["vol_windows"])
+        # Also check xiaoge's own cached broker table when tw_stock_radar didn't cover this stock
+        if b_metrics["main_1"] is None and b_metrics["main_5"] is None:
+            x_cached = xdb.get_cached_broker_metrics(sym, trade_date)
+            if x_cached:
+                b_metrics = x_cached
         tdcc = radar_db.get_tdcc_summary(sym, trade_date)
         val = val_map.get(sym) or {}
         ins = insider_map.get(sym)
@@ -373,8 +388,53 @@ def run_xiaoge_scanner(
         )
         is_main_trust_buy = main_positive and (f["trust_net_lots"] > 0 or f["trust_buy_streak"] >= 2)
 
+        def _build_dynamic_homework(
+            pb_key: str,
+            pb_info: Dict[str, str],
+            extra_notes: Optional[List[str]] = None,
+        ) -> str:
+            """Generate stock-specific 3-part homework guide: [技術現況] -> [籌碼與功課] -> [明日操作與停損]."""
+            # Part 1: Concrete technical state
+            band_desc = (
+                "喇叭口展開"
+                if f["is_trumpet"]
+                else ("平行緩升" if f["is_parallel_up"] else ("平行大帶寬" if f["is_parallel_flat"] else f"帶寬{f['bw_pct']:.0f}%"))
+            )
+            tech_s = (
+                f"【技術】{band_desc} · 20MA斜率{f['ma20_slope']:+.2f} · 量比{f['vol_ratio_20']:.1f}x · "
+                f"布林位階{f['bb_stage']:+.1f}(0=月線/+10=上軌) · 乖年{f['bias_y']:+.0f}%/離年低{f['from_low']:.2f}倍(年位階{f['year_stage']:.1f})"
+            )
+
+            # Part 2: Concrete chip state + explicit missing-data homework
+            has_branch = (m1 is not None) or (m5 is not None) or (m10 is not None)
+            if has_branch:
+                m_txt = f"主1/5/10={m1 if m1 is not None else '—'}/{m5 if m5 is not None else '—'}/{m10 if m10 is not None else '—'}%"
+                nd_txt = f"，注意隔日沖({'、'.join(nd_names[:3])})" if nd_names else "，前15大無重度隔日沖"
+                chip_part = f"【籌碼】{m_txt}{nd_txt}"
+            else:
+                chip_part = f"【功課必查】本股尚未入分點快取，請先跑 `test-branch {sym}` 或看籌碼K確認有無隔日沖鎖單與主5/主10方向"
+
+            hw_items: List[str] = []
+            if pb_key == "SPRING_VALUE":
+                hw_items.append("查今年EPS是否為本業穩定獲利(非一次性業外)")
+                hw_items.append("看月營收是否止跌回穩與公司派/大戶是否低檔吃貨")
+            elif pb_key in ("BB_OPENING_CLEAN", "BB_OPENING_NEXTDAY"):
+                hw_items.append("確認明早09:30前賣壓與是否站穩均價線")
+            elif pb_key == "FLOOR_REBOUND":
+                hw_items.append(f"確認投信是否已停止連賣，守住今日爆量低點 {f['low']}")
+            elif pb_key in ("SHORT_NEXTDAY_EXHAUST", "SHORT_WAVE_DISTRIBUTION"):
+                hw_items.append("開盤確認是否買盤竭盡/翻黑，若開布林轉強或過前高立刻放棄空單")
+            if extra_notes:
+                hw_items.extend(extra_notes)
+            hw_txt = ("；" + "、".join(hw_items)) if hw_items else ""
+
+            # Part 3: Action & Stop
+            act_s = f"【操作】{pb_info['action']}"
+            return f"{tech_s}\n{chip_part}{hw_txt}\n{act_s}"
+
         def _base_entry(strat_label: str, direction: str, score: float, pb_key: str, extra_notes: Optional[List[str]] = None) -> Dict[str, Any]:
-            pb_info = _attach_playbook(playbooks, pb_key, extra_notes)
+            pb_info = _attach_playbook(playbooks, pb_key, None)
+            full_guide = _build_dynamic_homework(pb_key, pb_info, extra_notes)
             return {
                 "symbol": sym,
                 "name": meta["name"],
@@ -386,9 +446,13 @@ def run_xiaoge_scanner(
                 "change_pct": f["change_pct"],
                 "vol_ratio_20": f["vol_ratio_20"],
                 "season": f["season"],
-                "stage": f["stage"],
+                "bb_stage": f["bb_stage"],
+                "stage": f["bb_stage"],
+                "year_stage": f["year_stage"],
                 "bias_m": f["bias_m"],
                 "bias_y": f["bias_y"],
+                "off_high": f["off_high"],
+                "from_low": f["from_low"],
                 "ma20": f["ma20"],
                 "ma20_slope": f["ma20_slope"],
                 "bw_pct": f["bw_pct"],
@@ -400,7 +464,10 @@ def run_xiaoge_scanner(
                 "pb_ratio": round(float(pb), 2) if pb is not None else None,
                 "next_day_names": nd_names[:3],
                 "risk_flags": list(risk_flags),
-                **pb_info,
+                "playbook_key": pb_info["playbook_key"],
+                "playbook_title": pb_info["playbook_title"],
+                "card_hint": pb_info["card_hint"],
+                "action": full_guide,
             }
 
         # --- LONG STRATEGIES (exclude high-altitude general insider dump) ---
@@ -452,10 +519,13 @@ def run_xiaoge_scanner(
                 sc_val = 3.4 + min(1.5, float(m5) / 6.0)
                 long_picks.append(_base_entry("平行通道", "LONG", sc_val, "PARALLEL_CHANNEL_UP"))
 
-            # 5. 春天低基期存股 (春天 + 位階<4 + 殖利率 5%~80% 或 P/B<0.5)
+            # 5. 春天低基期存股 (短線布林位階<4 不追高 + 長線春天/年位階<4.5 + 貼近或低於年線 乖年<=8% + 離年低<=1.4倍)
             elif (
                 f["season"] == "春天"
-                and f["stage"] < sp_max_st
+                and f["bb_stage"] < sp_max_st
+                and f["year_stage"] < 4.5
+                and f["bias_y"] <= 8.0
+                and f["from_low"] <= 1.40
                 and (
                     (dy is not None and sp_min_y <= float(dy) <= sp_max_y)
                     or (pb is not None and 0 < float(pb) < low_pb)
@@ -469,29 +539,44 @@ def run_xiaoge_scanner(
                     extras.append(f"P/B {float(pb):.2f}")
                 long_picks.append(_base_entry("春天存股", "LONG", sc_val, "SPRING_VALUE", extras))
 
-        # --- SHORT / DISTRIBUTION ALERTS (exclude 主投買 & new highs & March cover warning) ---
-        if not is_main_trust_buy and not f["is_new_high"]:
-            # 6a. 高檔反彈 >=3% + 隔日沖鎖單短空
-            if f["change_pct"] >= 3.0 and has_nd_threat and (f["stage"] >= 6.0 or f["season"] == "秋天"):
+        # --- SHORT / DISTRIBUTION ALERTS (exclude 主投買 & new highs & trumpet Bollinger breakouts!) ---
+        if not is_main_trust_buy and not f["is_new_high"] and not f["is_trumpet"]:
+            # 6a. 高檔反彈 >=3% + 隔日沖鎖單短空 (短線布林位階偏高或長線秋天高樓層)
+            if f["change_pct"] >= 3.0 and has_nd_threat and (f["year_stage"] >= 6.5 or f["bb_stage"] >= 8.0 or f["season"] == "秋天"):
                 extras = [f"前15大隔日沖({'、'.join(nd_names[:3])})"]
                 if is_march_cover:
                     extras.append("3月融券強制回補季勿留波段空")
                 short_picks.append(_base_entry("隔日沖短空", "SHORT", 4.6, "SHORT_NEXTDAY_EXHAUST", extras))
 
-            # 6b. 大乖離 / 平行大帶寬上軌無籌碼 / 大戶減散戶買
+            # 6b. 真高檔大乖離 / 平行走平大帶寬上軌明顯無籌碼 / 大戶減散戶買
             else:
-                overheated = (f["bias_m"] > b_m_hot) or (f["bias_q"] > b_q_hot) or (f["bias_y"] > b_y_hot)
+                overheated = (
+                    (f["year_stage"] >= 7.0)
+                    and (
+                        (f["bias_m"] > b_m_hot and f["bias_y"] > 35.0)
+                        or (f["bias_q"] > b_q_hot)
+                        or (f["bias_y"] > b_y_hot)
+                    )
+                )
                 tdcc_dist = tdcc is not None and tdcc.get("delta_400_pct") is not None and float(tdcc["delta_400_pct"]) <= -0.5
                 chip_weak = (m5 is not None and m5 <= -3.0) or tdcc_dist or (len(b_metrics["retail_buy_names"]) >= 2)
-                wide_upper_no_chip = (f["bw_pct"] > wide_bw) and (f["close"] >= f["upper"] * 0.99) and (m5 is not None and m5 < 0)
-                if (overheated and chip_weak) or wide_upper_no_chip or (insider_high_block and f["stage"] >= 6.5):
+                # Strict parallel flat wide band at upper edge (+8~+10+) with real main-force selling (m5 <= -3%)
+                wide_upper_no_chip = (
+                    f["is_parallel_flat"]
+                    and (f["bw_pct"] > wide_bw)
+                    and (f["bb_stage"] >= 8.0)
+                    and (f["year_stage"] >= 6.0)
+                    and (f["change_pct"] < 5.0)
+                    and (m5 is not None and m5 <= -3.0)
+                )
+                if (overheated and chip_weak) or wide_upper_no_chip or (insider_high_block and f["year_stage"] >= 6.5):
                     extras = []
                     if overheated:
-                        extras.append(f"大乖離(月{f['bias_m']:+.0f}%/年{f['bias_y']:+.0f}%)")
+                        extras.append(f"真高檔大乖離(月{f['bias_m']:+.0f}%/年{f['bias_y']:+.0f}%)")
                     if tdcc_dist:
                         extras.append(f"大戶週減{float(tdcc['delta_400_pct']):+.1f}%")
                     if wide_upper_no_chip:
-                        extras.append(f"大帶寬({f['bw_pct']:.0f}%)觸上軌無籌碼")
+                        extras.append(f"平行走平大帶寬({f['bw_pct']:.0f}%)觸上軌且主5={m5:+.1f}%")
                     if is_march_cover:
                         extras.append("3月強制回補季嚴防軋空")
                     short_picks.append(_base_entry("高檔派發空", "SHORT", 4.1, "SHORT_WAVE_DISTRIBUTION", extras))
@@ -550,6 +635,53 @@ def run_xiaoge_scanner(
     long_picks.sort(key=lambda x: (-x["score"], -x["vol_ratio_20"]))
     short_picks.sort(key=lambda x: (-x["score"], -abs(x["bias_m"])))
     futures_alerts.sort(key=lambda x: -abs(x["spread_pct"]))
+
+    # Auto-fetch missing 1D/5D/10D broker branches for Xiaoge's shortlisted picks (cached in xiaoge.db, never writes to radar_db)
+    auto_fetch_br = bool(sc.get("auto_fetch_missing_branches", True))
+    max_live_br = int(sc.get("max_live_branch_fetch", 12))
+    if auto_fetch_br and not skip_network and max_live_br > 0:
+        need_live = [
+            p
+            for p in (long_picks[:10] + short_picks[:5])
+            if p.get("main_1") is None and p.get("main_5") is None
+        ][:max_live_br]
+        if need_live:
+            logger.info("Auto-fetching missing 1D/5D/10D broker branches for %d Xiaoge picks...", len(need_live))
+            fetcher = XiaogeLiveBrokerFetcher()
+            for p in need_live:
+                sym = str(p["symbol"])
+                if sym not in feat_cache:
+                    continue
+                _, f_item = feat_cache[sym]
+                hist_dates = radar_db.get_symbol_history_df(sym, end_date=trade_date, limit=15)["trade_date"].astype(str).tolist()
+                live_m = fetcher.fetch_metrics(sym, trade_date, hist_dates, f_item["vol_windows"])
+                if not live_m:
+                    continue
+                xdb.upsert_cached_broker_metrics(sym, trade_date, live_m)
+                p["main_1"] = live_m["main_1"]
+                p["main_5"] = live_m["main_5"]
+                p["main_10"] = live_m["main_10"]
+                nd_list = live_m.get("next_day_names") or []
+                nd_r = live_m.get("next_day_ratio")
+                p["next_day_names"] = nd_list[:3]
+                has_nd_live = (len(nd_list) >= 2) or (nd_r is not None and float(nd_r) >= 8.0)
+
+                # Upgrade BB_OPENING_CLEAN -> BB_OPENING_NEXTDAY automatically if live branches caught next-day traders!
+                if p.get("playbook_key") == "BB_OPENING_CLEAN" and has_nd_live:
+                    pb_nd = _attach_playbook(playbooks, "BB_OPENING_NEXTDAY", None)
+                    p["playbook_key"] = pb_nd["playbook_key"]
+                    p["playbook_title"] = pb_nd["playbook_title"]
+                    p["card_hint"] = pb_nd["card_hint"]
+                    base_act = pb_nd["action"]
+                else:
+                    base_act = str((playbooks.get(p["playbook_key"]) or {}).get("action") or "")
+
+                # Refresh the dynamic 3-line homework guide with real 主1/主5/主10 & next-day status
+                m_txt = f"主1/5/10={live_m['main_1'] if live_m['main_1'] is not None else '—'}/{live_m['main_5'] if live_m['main_5'] is not None else '—'}/{live_m['main_10'] if live_m['main_10'] is not None else '—'}%"
+                nd_txt = f"，注意隔日沖({'、'.join(nd_list[:3])} / {nd_r:.1f}%)" if nd_list else "，前15大無重度隔日沖"
+                old_lines = str(p.get("action") or "").splitlines()
+                tech_line = old_lines[0] if old_lines else ""
+                p["action"] = f"{tech_line}\n【籌碼(即時補抓)】{m_txt}{nd_txt}\n【操作】{base_act}"
 
     return {
         "meta": {
