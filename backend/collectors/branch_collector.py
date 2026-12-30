@@ -553,7 +553,7 @@ class BrokerWebBranchCollector(BaseBranchCollector):
         self.db = db
         ds = self.cfg.get("data_sources", {})
         bc = ds.get("branch_collector", {})
-        self.windows = [int(w) for w in (bc.get("windows") or [1, 5, 20])]
+        self.windows = [int(w) for w in (bc.get("windows") or [1, 5, 10, 20])]
         self.behavior_verify = bool(bc.get("behavior_verify", True))
         self.behavior_top_n = int(bc.get("behavior_top_n", 3))
         self.behavior_lookback_days = int(bc.get("behavior_lookback_days", 60))

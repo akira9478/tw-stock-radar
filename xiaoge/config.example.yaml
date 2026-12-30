@@ -1,0 +1,53 @@
+# =============================================================================
+# Xiaoge 籌碼通道 × 處置股 × 期現價差 × 白話劇本 設定檔範本 (xiaoge/config.example.yaml)
+# 請複製為 xiaoge/config.yaml，或執行：python xiaoge/cli.py config
+# 支援環境變數覆蓋：XIAOGE_TG_BOT_TOKEN / XIAOGE_TG_CHAT_ID / XIAOGE_DISCORD_WEBHOOK
+# =============================================================================
+
+app:
+  version: "1.0.0"
+  timezone: "Asia/Taipei"
+  # 嚴格唯讀掛載既有 tw-stock-radar 的 SQLite（絕不寫入原庫）
+  radar_db_path: "../output/tw_stock_radar.db"
+  # Xiaoge 獨立資料庫（殖利率/PB、處置股、內部人轉讓、個股期貨）與圖卡目錄
+  xiaoge_db_path: "./output/xiaoge.db"
+  output_dir: "./output"
+  log_level: "INFO"
+
+scanner:
+  # 流動性與價格底線（避免無量小型股）
+  min_avg_turnover_twd: 80000000     # 5 日均成交額 >= 8,000 萬
+  min_price: 12.0
+  # 剛開布林門檻
+  bb_slope_min: 0.1
+  bb_slope_max: 1.0
+  bb_bw_rank_min: 8.0                # 帶寬位階 > 8
+  bb_vol_ratio_min: 2.0              # 均量比 >= 2（> 5 更佳）
+  # 大帶寬與平行通道門檻
+  wide_bw_pct: 20.0
+  # 大乖離警戒門檻
+  bias_month_hot: 30.0               # 月線乖離 > 30%
+  bias_quarter_hot: 60.0             # 季線乖離 > 60%
+  bias_year_hot: 100.0               # 年線乖離 > 100%
+  # 春天存股門檻
+  spring_max_stage: 4.0              # 位階 < 4
+  spring_min_yield_pct: 5.0          # 殖利率 > 5%
+  spring_max_yield_pct: 80.0         # 排除 > 80% 異常一次性殖利率
+  low_pb_threshold: 0.5              # P/B < 0.5 公司派低接
+  # 信用與期貨門檻
+  short_squeeze_ratio_pct: 30.0      # 券資比 >= 30% 軋空警戒
+  futures_spread_alert_pct: 1.0      # 個股期貨逆價差 >= 1% 或顯著正價差
+  max_picks_per_card: 14
+
+notifier:
+  enabled: false
+  inherit_backend_channels: false
+  # 是否把每一檔的白話「明日操作劇本」直接附在推播文字訊息中（強烈推薦開啟）
+  include_playbook_text: true
+  telegram:
+    enabled: false
+    bot_token: ""                    # 環境變數 XIAOGE_TG_BOT_TOKEN
+    chat_id: ""                      # 環境變數 XIAOGE_TG_CHAT_ID
+  discord:
+    enabled: false
+    webhook_url: ""                  # 環境變數 XIAOGE_DISCORD_WEBHOOK

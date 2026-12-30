@@ -42,7 +42,7 @@ data_sources:
     max_symbols_to_analyze: 50
     custom_endpoint: ""
     # 以下參數於 provider: "broker_web" 時生效
-    windows: [1, 5, 20]             # 一次查 1D(當日) / 5D(近週) / 20D(近月)，也可加 240
+    windows: [1, 5, 10, 20]         # 一次查 1D / 5D / 10D(主10) / 20D，小哥與保羅系統共用
     behavior_verify: true           # 查前幾大買超分點在本股近 60 日真實隔日倒貨率（不死背名單）
     behavior_top_n: 3               # 每檔針對前 N 大買超分點做行為驗證（SQLite 自動快取 5 天）
     behavior_lookback_days: 60
