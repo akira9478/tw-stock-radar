@@ -32,6 +32,7 @@ backend/output/*.json
 backend/output/*.png
 paul/output/
 xiaoge/output/
+bot/output/
 logs/
 *.log
 

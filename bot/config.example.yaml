@@ -1,0 +1,37 @@
+# =============================================================================
+# TW-Stock-Radar Interactive Diagnosis Bot 設定檔範本 (bot/config.example.yaml)
+# 請複製為 bot/config.yaml，或執行：python bot/cli.py config
+# 支援環境變數覆蓋：BOT_TG_TOKEN / BOT_TG_CHAT_IDS (逗號分隔)
+# =============================================================================
+
+app:
+  version: "1.0.0"
+  timezone: "Asia/Taipei"
+  # 嚴格唯讀掛載其他三個子專案的 SQLite（任一檔案不存在會自動略過、不報錯）
+  radar_db_path: "../output/tw_stock_radar.db"
+  paul_db_path: "../paul/output/paul.db"
+  xiaoge_db_path: "../xiaoge/output/xiaoge.db"
+  # Bot 自己的暫存庫與 K 線圖輸出目錄（預設 30 天自動刪除過期資料與圖檔）
+  bot_db_path: "./output/bot_cache.db"
+  output_dir: "./output"
+  log_level: "INFO"
+
+cache:
+  # Bot 自建暫存資料（即時分點、即時 K 線、查詢日誌）與暫存 PNG 圖檔保留天數（預設 30 天自動清除）
+  retention_days: 30
+  # 啟動與常駐每 24 小時自動執行一次過期資料清理
+  auto_cleanup_enabled: true
+  # 查詢個股時，若本地無當日分點資料是否現場補抓 1D/5D/10D（約需 3~6 秒）
+  fetch_live_branch: true
+  # 查詢個股時，是否現場向 Yahoo Finance 抓最新盤中/收盤報價
+  fetch_live_quote: true
+
+telegram:
+  enabled: true
+  # 設為 true 時若未填 bot_token/allowed_chat_ids，會自動沿用 backend/config.yaml 的 Telegram 設定
+  # 注意：同一個 Bot Token 同時只能有一支程式跑 getUpdates polling；若純用來推播則可共用！
+  inherit_backend_telegram: true
+  bot_token: ""                 # 環境變數 BOT_TG_TOKEN
+  # 白名單 Chat ID 清單（安全鎖：只回應列於此處的本人/群組 ID，陌生人一律忽略）
+  allowed_chat_ids: []          # 例：["123456789"]；環境變數 BOT_TG_CHAT_IDS
+  poll_timeout_sec: 25
