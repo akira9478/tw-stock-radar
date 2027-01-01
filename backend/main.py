@@ -292,10 +292,22 @@ def run_backtest_pipeline(
     return {"ok": True, "path": str(bt_path), "report": bt_dict}
 
 
+def _read_existing_report_date(report_path: Path) -> Optional[str]:
+    if not report_path.is_file():
+        return None
+    try:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+        td = str((data.get("meta") or {}).get("trade_date") or "").strip()
+        return td or None
+    except Exception:
+        return None
+
+
 def run_daily_pipeline(
     cfg: Dict[str, Any],
     demo: bool = False,
     skip_network: bool = False,
+    force: bool = False,
     progress_cb: Optional[Callable[[str, int, str], None]] = None,
 ) -> Dict[str, Any]:
     """Execute full daily funnel:
@@ -328,6 +340,29 @@ def run_daily_pipeline(
             market = MarketCollector(db=db, http=http, progress_cb=progress_cb)
             market.sync_daily_market()
             latest_after_mkt = db.get_latest_trade_date()
+            # Holiday / non-trading day guard: if exchange returned no newer trade_date
+            # than what was already processed & pushed, skip heavy re-run & duplicate push.
+            if not force and latest_after_mkt:
+                last_sent = db.get_checkpoint("daily_report_sent", "ALL")
+                existing_date = _read_existing_report_date(out_dir / "daily_report.json")
+                if latest_after_mkt == last_sent or latest_after_mkt == existing_date:
+                    msg = (
+                        f"今日無新交易日資料（最新交易日仍為 {latest_after_mkt}，研判為休市日或已推播過），"
+                        "自動略過重算與推播（如需強制執行請加 --force）。"
+                    )
+                    logging.info(msg)
+                    if progress_cb:
+                        progress_cb("done", 100, msg)
+                    return {
+                        "ok": True,
+                        "demo": False,
+                        "skipped": True,
+                        "reason": "holiday_or_already_sent",
+                        "trade_date": latest_after_mkt,
+                        "picks_count": 0,
+                        "exports": {},
+                        "notify": {"skipped": True, "reason": "holiday_or_already_sent"},
+                    }
             if latest_after_mkt:
                 try:
                     ExRightCollector(db=db, http=http, progress_cb=progress_cb).sync_and_apply_for_date(latest_after_mkt)
@@ -353,6 +388,27 @@ def run_daily_pipeline(
         latest_date = db.get_latest_trade_date()
         if not latest_date:
             raise RuntimeError("SQLite 尚無市場資料，請先執行歷史同步或使用 --demo 測試。")
+        if skip_network and not force:
+            last_sent = db.get_checkpoint("daily_report_sent", "ALL")
+            existing_date = _read_existing_report_date(out_dir / "daily_report.json")
+            if latest_date == last_sent or latest_date == existing_date:
+                msg = (
+                    f"本地最新交易日仍為 {latest_date}（已處理過），自動略過重算與推播"
+                    "（如需強制重跑請加 --force）。"
+                )
+                logging.info(msg)
+                if progress_cb:
+                    progress_cb("done", 100, msg)
+                return {
+                    "ok": True,
+                    "demo": False,
+                    "skipped": True,
+                    "reason": "holiday_or_already_sent",
+                    "trade_date": latest_date,
+                    "picks_count": 0,
+                    "exports": {},
+                    "notify": {"skipped": True, "reason": "holiday_or_already_sent"},
+                }
 
     # 2. Evaluate Market Weather Thermometer & Water-Level Panel
     if progress_cb:
@@ -450,6 +506,8 @@ def run_daily_pipeline(
     # Optional headless K-line chart notifier plugin
     notifier = HeadlessChartNotifier(cfg=cfg, output_dir=out_dir)
     notify_results = notifier.notify(db=db, report=report)
+    if not demo:
+        db.set_checkpoint("daily_report_sent", "ALL", latest_date)
 
     if progress_cb:
         progress_cb(

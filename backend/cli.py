@@ -45,6 +45,17 @@ console = Console()
 
 
 def _render_daily_summary(res: dict) -> None:
+    if res.get("skipped"):
+        console.print(
+            Panel.fit(
+                f"[bold yellow]今日略過執行與推播（休市日或無新交易日資料）[/bold yellow]\n"
+                f"最新交易日仍為：{res.get('trade_date', '—')}（先前已處理並推播過）\n"
+                f"如需手動強制重跑同一交易日，請加上 [bold]--force[/bold]。",
+                border_style="yellow",
+            )
+        )
+        return
+
     report = res.get("report", {})
     weather = report.get("meta", {}).get("market_weather", {})
     summary = report.get("paper_portfolio", {}).get("summary", {})
@@ -116,6 +127,7 @@ def _render_daily_summary(res: dict) -> None:
 def daily(
     demo: bool = typer.Option(False, "--demo", help="零設定離線 Demo 模式（虛構資料集）"),
     skip_network: bool = typer.Option(False, "--skip-network", help="略過線上抓檔，直接分析本地 SQLite"),
+    force: bool = typer.Option(False, "--force", "-f", help="忽略休市／重複交易日防呆，強制重算並推播"),
     config: Optional[Path] = typer.Option(None, "--config", "-c", help="自訂 config.yaml 路徑"),
     json_progress: bool = typer.Option(
         False, "--json-progress", help="以 NDJSON 輸出即時進度供 Tauri GUI 讀取"
@@ -128,6 +140,7 @@ def daily(
         cfg=cfg,
         demo=demo,
         skip_network=skip_network,
+        force=force,
         progress_cb=make_progress_emitter(json_progress),
     )
     if json_progress:

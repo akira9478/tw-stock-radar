@@ -34,6 +34,7 @@ for _stream in (sys.stdout, sys.stderr):
 from packages.scanner.engine import build_demo_xiaoge_report, run_xiaoge_scanner
 from packages.shared.config_loader import load_xiaoge_config
 from packages.shared.config_wizard import run_xiaoge_config_wizard
+from packages.shared.db_bridge import RadarReadOnlyDB
 from packages.shared.notifier import XiaogeNotifier
 
 app = typer.Typer(
@@ -52,11 +53,28 @@ def _setup_logging(level: str = "INFO") -> None:
     )
 
 
+def _read_last_pushed_date(marker_path: Path, report_path: Path) -> Optional[str]:
+    if marker_path.is_file():
+        val = marker_path.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    if report_path.is_file():
+        try:
+            data = json.loads(report_path.read_text(encoding="utf-8"))
+            td = str((data.get("meta") or {}).get("trade_date") or "").strip()
+            if td:
+                return td
+        except Exception:
+            pass
+    return None
+
+
 @app.command()
 def run(
     demo: bool = typer.Option(False, "--demo", help="使用離線 Demo 資料測試 2 張卡片與白話操作劇本"),
     skip_network: bool = typer.Option(False, "--skip-network", help="略過更新殖利率/處置股/內部人/股期，直接讀本地 DB"),
     no_push: bool = typer.Option(False, "--no-push", help="僅產生 JSON 與圖卡，不發送推播"),
+    force: bool = typer.Option(False, "--force", "-f", help="忽略休市／重複交易日防呆，強制重算並推播"),
     config: Optional[Path] = typer.Option(None, "--config", "-c", help="自訂 xiaoge/config.yaml 路徑"),
 ) -> None:
     """執行小哥盤後籌碼通道掃描、處置股與期現價差雷達，輸出 2 張深色卡片＋逐檔白話劇本。"""
@@ -64,9 +82,26 @@ def run(
     _setup_logging(cfg.get("app", {}).get("log_level", "INFO"))
     out_dir = Path(cfg["_meta"]["output_dir_resolved"])
     out_dir.mkdir(parents=True, exist_ok=True)
+    json_path = out_dir / "xiaoge_report.json"
+    marker_path = out_dir / ".last_pushed_xiaoge.txt"
+
+    if not demo and not force:
+        radar = RadarReadOnlyDB(cfg["_meta"]["radar_db_resolved"])
+        if radar.db_path.is_file():
+            latest_tw = radar.get_latest_trade_date()
+            last_pushed = _read_last_pushed_date(marker_path, json_path)
+            if latest_tw and latest_tw == last_pushed:
+                logging.info("Xiaoge skipped: latest trade_date %s already pushed (holiday/no new data).", latest_tw)
+                console.print(
+                    Panel.fit(
+                        f"[bold yellow]小哥盤後掃描略過推播（休市日或無新交易日資料）[/bold yellow]\n"
+                        f"最新交易日仍為：{latest_tw}（先前已推播過；如需強制執行請加 --force）",
+                        border_style="yellow",
+                    )
+                )
+                return
 
     report = build_demo_xiaoge_report(cfg) if demo else run_xiaoge_scanner(cfg, skip_network=skip_network)
-    json_path = out_dir / "xiaoge_report.json"
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
     notifier = XiaogeNotifier(cfg, out_dir)
@@ -75,6 +110,8 @@ def run(
     cards = [p for p in (c1, c2) if p is not None]
     caption = notifier.build_playbook_caption(report)
     push_res = notifier.push_cards(caption, cards, dry_run=(no_push or demo))
+    if not demo and not no_push and report.get("meta", {}).get("trade_date"):
+        marker_path.write_text(str(report["meta"]["trade_date"]), encoding="utf-8")
 
     tbl = Table(title=f"小哥選股與白話操作劇本 ({report['meta']['trade_date']})", show_lines=True)
     tbl.add_column("方向/型態", style="bold cyan", width=13)
